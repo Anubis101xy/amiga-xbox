@@ -35,6 +35,10 @@ Game controls
 
 Settings
   amiga-xbox.ini next to default.xbe: games_dir= (up to 8), rom_dir=, refresh=
+  picture=fit or sharp. fit shows the whole Amiga picture; picture_lines=228
+  (160-240) sets how much of the TV it uses - lower it if the TV cuts off the
+  top and bottom. sharp doubles every line exactly but cuts tall pictures;
+  picture_shift= moves it up (+) or down (-). Both can be changed with Start.
   amiga-xbox.log is written each run and helps if something goes wrong.
 
 Licence: GPL version 2 or later (LICENSE). Emulation by UAE4All2 (GPL v2).

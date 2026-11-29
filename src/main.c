@@ -16,7 +16,7 @@
 #include "launch.h"
 
 #define APP_NAME    "Amiga Xbox"
-#define APP_VERSION "0.2.4 test"
+#define APP_VERSION "0.2.5 test"
 
 #define SETTINGS_PATH "D:\\amiga-xbox.ini"
 #define LOG_PATH      "D:\\amiga-xbox.log"

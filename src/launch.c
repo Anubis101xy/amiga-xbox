@@ -56,6 +56,9 @@ bool launch_plan(const game_t *g, emu_config *c, char *runs_as, size_t runs_n, c
     if (runs_as && runs_n) runs_as[0] = 0;
     if (problem && prob_n) problem[0] = 0;
     str_copy(c->name, sizeof c->name, g->name);
+    c->picture_sharp = settings.picture_sharp;
+    c->picture_lines = settings.picture_lines ? settings.picture_lines : 228;
+    c->picture_shift = settings.picture_shift;
 
     switch (g->type) {
     case GAME_FLOPPY:

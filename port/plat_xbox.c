@@ -10,11 +10,15 @@
 #include <stdarg.h>
 #include <string.h>
 #include "../src/util.h"
+#include "screen.h"
 
 #define FB_W 640
 #define FB_H 480
 
 static int video_on;
+static uint8_t *menu_fb;              /* the frame buffer nxdk set up */
+static uint8_t *bufs[3];              /* ours: drawn into in turn, shown when done */
+static int next_buf;
 
 void plat_video_start(void)
 {
@@ -23,50 +27,45 @@ void plat_video_start(void)
     /* same refresh as the menu (50 or 60 Hz), 16 bits per pixel (RGB565) */
     if (!XVideoSetMode(FB_W, FB_H, 16, cur.refresh))
         XVideoSetMode(FB_W, FB_H, 16, REFRESH_DEFAULT);
+    /* every Amiga line is doubled, so the encoder's flicker filter (level 5
+     * by default) would only blur it */
+    XVideoSetFlickerFilter(0);
+    XVideoSetSoftenFilter(FALSE);
     VIDEO_MODE vm = XVideoGetMode();
-    log_printf("emu video: %dx%d %d bpp %d Hz", vm.width, vm.height, vm.bpp, vm.refresh);
-    memset(XVideoGetFB(), 0, FB_W * FB_H * 2);
+    menu_fb = XVideoGetFB();
+    memset(menu_fb, 0, FB_W * FB_H * 2);
+    for (int i = 0; i < 3; i++) {
+        bufs[i] = MmAllocateContiguousMemoryEx(FB_W * FB_H * 2, 0, 0x7FFFFFFF, 0x1000,
+                                               PAGE_READWRITE | PAGE_WRITECOMBINE);
+        if (!bufs[i]) {                  /* not enough memory: draw straight to the screen */
+            for (int j = 0; j < i; j++) MmFreeContiguousMemory(bufs[j]);
+            memset(bufs, 0, sizeof bufs);
+            break;
+        }
+        memset(bufs[i], 0, FB_W * FB_H * 2);
+    }
+    log_printf("emu video: %dx%d %d bpp %d Hz, %s, flicker filter off", vm.width, vm.height, vm.bpp,
+               vm.refresh, bufs[0] ? "3 buffers" : "1 buffer");
     video_on = 1;
 }
 
 void plat_video_stop(void)
 {
     if (!video_on) return;
-    memset(XVideoGetFB(), 0, FB_W * FB_H * 2);
+    memset(menu_fb, 0, FB_W * FB_H * 2);
+    XVideoSetFB(menu_fb);
     video_on = 0;
 }
 
-void plat_present(const uint16_t *pixels, int w, int h, int pitch)
+void plat_present(const uint16_t *pixels, int w, int h, int pitch, int lines)
 {
     if (!video_on) plat_video_start();
-    uint8_t *fb = XVideoGetFB();
-    static uint32_t line[FB_W / 2];
-    static int last_h = -1;
-    if (h > FB_H) h = FB_H;
-    if (h != last_h) {               /* picture height changed: clear the borders */
-        memset(fb, 0, FB_W * FB_H * 2);
-        last_h = h;
-    }
-    int have = -1;
-    const void *out = NULL;
-    for (int y = 0; y < FB_H; y++) {
-        int sy = plat_source_line(y, h);
-        if (sy < 0) continue;
-        if (sy != have) {
-            const uint16_t *src = (const uint16_t *)((const uint8_t *)pixels + sy * pitch);
-            if (w >= FB_W) {
-                out = src;                   /* hires: one Amiga pixel per screen pixel */
-            } else {
-                for (int x = 0; x < FB_W / 2; x++) {   /* lores: each pixel twice */
-                    uint32_t p = src[x];
-                    line[x] = p | (p << 16);
-                }
-                out = line;
-            }
-            have = sy;
-        }
-        /* never read back from the frame buffer (write-combined, slow to read) */
-        memcpy(fb + y * FB_W * 2, out, FB_W * 2);
+    uint8_t *dst = bufs[0] ? bufs[next_buf] : menu_fb;
+    screen_render(dst, FB_W * 2, pixels, w, h, pitch, lines);
+    if (bufs[0]) {
+        asm __volatile__("sfence");
+        XVideoSetFB(dst);                /* the display picks it up at its next frame */
+        next_buf = (next_buf + 1) % 3;
     }
 }
 
@@ -159,6 +158,7 @@ void plat_sleep_us(uint32_t us)
 
 void plat_back_to_menu(void)
 {
+    plat_video_stop();
     log_printf("emu: back to the game list");
     log_close();
     XLaunchXBE("D:\\default.xbe");

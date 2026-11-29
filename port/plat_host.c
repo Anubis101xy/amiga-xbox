@@ -7,6 +7,7 @@
  *   AMIGA_OUT=/tmp/out       folder for the images
  *   AMIGA_PRESS=600:A,700:START   press a pad button for 5 frames at a frame */
 #include "plat.h"
+#include "screen.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,17 +32,14 @@ static int listed(const char *env, unsigned long n)
     return 0;
 }
 
-void plat_present(const uint16_t *pixels, int w, int h, int pitch)
+void plat_present(const uint16_t *pixels, int w, int h, int pitch, int lines)
 {
     frame++;
-    /* same scaling as the Xbox (plat_source_line), lores pixels doubled */
-    for (int y = 0; y < 480; y++) {
-        int sy = plat_source_line(y, h);
-        for (int x = 0; x < 640; x++) {
-            uint16_t p = 0;
-            if (sy >= 0) p = ((const uint16_t *)((const uint8_t *)pixels + sy * pitch))[w >= 640 ? x : x / 2];
-            screen[y * 640 + x] = ((p >> 11) & 31) << 19 | ((p >> 5) & 63) << 10 | (p & 31) << 3;
-        }
+    static uint16_t fb[640 * 480];
+    screen_render((uint8_t *)fb, 640 * 2, pixels, w, h, pitch, lines);   /* same as the Xbox */
+    for (int i = 0; i < 640 * 480; i++) {
+        uint16_t p = fb[i];
+        screen[i] = ((p >> 11) & 31) << 19 | ((p >> 5) & 63) << 10 | (p & 31) << 3;
     }
     if (listed("AMIGA_DUMP", frame)) {
         char path[512];

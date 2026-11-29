@@ -23,11 +23,19 @@ static const char default_settings[] =
     ";   D: is the folder this program is in. E: and F: work as usual.\r\n"
     "; rom_dir   = the folder with your Kickstart ROM files (.rom).\r\n"
     "; refresh   = auto, 50 or 60. auto uses 50 Hz on PAL consoles.\r\n"
+    "; picture   = fit: the whole Amiga picture, shrunk a little if it is tall.\r\n"
+    ";             sharp: every line exactly doubled, the edges may be cut off.\r\n"
+    "; picture_lines = fit: how much of the TV to use, 160-240 (240 = all of it).\r\n"
+    ";             Lower it if your TV cuts off the top and bottom.\r\n"
+    "; picture_shift = sharp: move the picture up (+) or down (-), in lines.\r\n"
     "\r\n"
     "games_dir=D:\\games\r\n"
     "games_dir=D:\\amigadisks\r\n"
     "rom_dir=D:\\roms\r\n"
-    "refresh=auto\r\n";
+    "refresh=auto\r\n"
+    "picture=fit\r\n"
+    "picture_lines=228\r\n"
+    "picture_shift=0\r\n";
 
 static void strip_slash(char *p)
 {
@@ -60,6 +68,12 @@ void settings_load(const char *path)
             strip_slash(settings.game_dirs[settings.ngame_dirs++]);
         } else if (!str_icmp(key, "refresh")) {
             settings.refresh = atoi(val) == 50 ? 50 : atoi(val) == 60 ? 60 : 0;
+        } else if (!str_icmp(key, "picture")) {
+            settings.picture_sharp = !str_icmp(val, "sharp");
+        } else if (!str_icmp(key, "picture_lines")) {
+            settings.picture_lines = atoi(val);
+        } else if (!str_icmp(key, "picture_shift")) {
+            settings.picture_shift = atoi(val);
         } else if (!str_icmp(key, "rom_dir")) {
             str_copy(settings.rom_dir, MAX_PATH, val);
             strip_slash(settings.rom_dir);
@@ -73,7 +87,11 @@ void settings_load(const char *path)
     }
     if (!settings.rom_dir[0]) str_copy(settings.rom_dir, MAX_PATH, "D:\\roms");
     for (int i = 0; i < settings.ngame_dirs; i++) log_printf("settings: games_dir=%s", settings.game_dirs[i]);
+    if (settings.picture_lines < 160 || settings.picture_lines > 240) settings.picture_lines = 228;
+    if (settings.picture_shift < -40 || settings.picture_shift > 40) settings.picture_shift = 0;
     log_printf("settings: rom_dir=%s refresh=%d", settings.rom_dir, settings.refresh);
+    log_printf("settings: picture=%s picture_lines=%d picture_shift=%d", settings.picture_sharp ? "sharp" : "fit",
+               settings.picture_lines, settings.picture_shift);
 }
 
 /* ------------------------------------------------------------ games */

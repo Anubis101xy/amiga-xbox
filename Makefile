@@ -9,7 +9,7 @@ MENU_SRCS = $(CURDIR)/src/main.c $(CURDIR)/src/gfx.c $(CURDIR)/src/library.c $(C
 
 # Glue between the menu, the Xbox and the emulator core
 PORT_SRCS = $(CURDIR)/port/glue.cpp $(CURDIR)/port/compat_cpp.cpp $(CURDIR)/port/osd.c \
-            $(CURDIR)/port/plat_xbox.c $(CURDIR)/port/compat.c
+            $(CURDIR)/port/plat_xbox.c $(CURDIR)/port/compat.c $(CURDIR)/port/screen.c
 
 # UAE4All2 emulator core (GPL v2), see core/uae4all2/README.md
 CORE_DIR = $(CURDIR)/core/uae4all2/src
@@ -42,4 +42,4 @@ include $(NXDK_DIR)/Makefile
 CORE_OBJS = $(CORE_SRCS:.cpp=.obj) $(CURDIR)/port/glue.obj $(CURDIR)/port/compat_cpp.obj
 $(CORE_OBJS): CXXFLAGS += -O2 -fno-exceptions -fno-rtti -I$(CURDIR)/port/posix $(CORE_INCLUDES) \
                           $(CORE_DEFINES) -include $(CURDIR)/port/compat.h -Wno-everything
-$(CURDIR)/port/compat.obj $(CURDIR)/port/plat_xbox.obj $(CURDIR)/port/osd.obj: CFLAGS += -I$(CURDIR)/port/posix
+$(CURDIR)/port/compat.obj $(CURDIR)/port/plat_xbox.obj $(CURDIR)/port/osd.obj $(CURDIR)/port/screen.obj: CFLAGS += -I$(CURDIR)/port/posix -O2

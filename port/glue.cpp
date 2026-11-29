@@ -36,6 +36,7 @@
 
 extern void real_main(int argc, char **argv);
 extern int moveY;                    /* drawing.cpp: first line drawn, from the top */
+static int screen_sharp, screen_lines = 228, screen_shift;   /* picture on the TV, see present() */
 
 /* ------------------------------------------------------------ settings */
 
@@ -129,6 +130,9 @@ void SetDefaultMenuSettings(int general)
     mainMenu_displayHires = cfg.hires;
     visibleAreaWidth = cfg.hires ? 640 : 320;
     mainMenu_displayedLines = gfxHeight;   /* every line the Amiga can show; framed in present() */
+    screen_sharp = cfg.picture_sharp;
+    screen_lines = cfg.picture_lines >= 160 && cfg.picture_lines <= 240 ? cfg.picture_lines : 228;
+    screen_shift = cfg.picture_shift;
     moveY = 0;
 
     produce_sound = changed_produce_sound = cfg.no_sound ? 0 : 2;
@@ -197,29 +201,37 @@ void unlockscr(void) {}
 
 /* ---- framing the picture on the TV
  * The core draws every line the Amiga can show (286 on PAL). Which of them
- * go on the 480-line screen follows the lines that actually have a picture
- * (bitplane DMA): a picture of up to 240 lines is shown doubled and sharp,
- * centred; a taller one (most PAL games use 256) is scaled to fit. The view
- * grows at once when the picture gets bigger and zooms back in only after
- * the picture has been smaller for two seconds, so it doesn't jump about. */
+ * go on the TV follows the lines that actually have a picture (bitplane
+ * DMA). Each Amiga line is always doubled (screen.c), so there are 240 lines:
+ *  fit:   the picture uses picture_lines of them (228 leaves a border for TVs
+ *         that cut the edges); a taller picture is shrunk to that.
+ *  sharp: 240 lines exactly doubled, a taller picture is cropped, and can be
+ *         moved up or down (left/right on the menu line).
+ * The view grows at once when the picture gets bigger and zooms back in only
+ * after the picture has been smaller for two seconds, so it doesn't jump. */
 extern int amigaxbox_frame_first, amigaxbox_frame_last;
-static int screen_sharp;                 /* in-game menu: never scale, crop to 240 */
-static int view_top, view_h;             /* rows of prSDLScreen on the TV */
+static int view_top, view_h;             /* rows of prSDLScreen on the TV (0: not framed yet) */
 static int view_raw0, view_raw1;         /* the picture lines the view was made for */
 static int smaller_frames;
 
-/* The view for picture rows [r0, r1): 240 rows around a small picture, the
- * picture itself if taller (or its middle 240 rows when sharp). */
+static int tv_lines(void) { return screen_sharp ? 240 : screen_lines; }
+
+/* The view for picture rows [r0, r1): tv_lines() rows around a small
+ * picture; a taller one whole (fit) or cropped to 240 (sharp). */
 static void ideal_view(int r0, int r1, int *top, int *h)
 {
-    int rows = prSDLScreen->h;
-    if (screen_sharp && r1 - r0 > 240) { r0 += (r1 - r0 - 240) / 2; r1 = r0 + 240; }
-    if (r1 - r0 < 240) {
-        r0 -= (240 - (r1 - r0)) / 2;
-        if (r0 < 0) r0 = 0;
-        r1 = r0 + 240;
-        if (r1 > rows) { r1 = rows; r0 = rows - 240; }
+    int rows = prSDLScreen->h, n = tv_lines();
+    if (screen_sharp && r1 - r0 > n) {
+        r0 += (r1 - r0 - n) / 2 + screen_shift;
+        r1 = r0 + n;
     }
+    if (r1 - r0 < n) {
+        r0 -= (n - (r1 - r0)) / 2;
+        if (screen_sharp) r0 += screen_shift;
+        r1 = r0 + n;
+    }
+    if (r0 < 0) { r1 -= r0; r0 = 0; }
+    if (r1 > rows) { r0 -= r1 - rows; r1 = rows; if (r0 < 0) r0 = 0; }
     *top = r0;
     *h = r1 - r0;
 }
@@ -232,8 +244,8 @@ static void set_view(int r0, int r1)
     smaller_frames = 0;
     static int logged;
     if (logged++ < 40)
-        plat_log("picture: lines %d-%d, showing %d-%d (%d lines)", r0 + minfirstline, r1 - 1 + minfirstline,
-                 view_top + minfirstline, view_top + view_h - 1 + minfirstline, view_h);
+        plat_log("picture: lines %d-%d, showing %d-%d (%d lines) on %d", r0 + minfirstline, r1 - 1 + minfirstline,
+                 view_top + minfirstline, view_top + view_h - 1 + minfirstline, view_h, tv_lines());
 }
 
 static void update_view(void)
@@ -246,8 +258,9 @@ static void update_view(void)
     if (p0 < 0) p0 = 0;
     if (p1 > rows) p1 = rows;
     if (p1 - p0 < 16) return;
-    if (p0 >= view_top && p1 <= view_top + view_h) {
-        /* fits: if a closer view would do, zoom in after two seconds */
+    if (p0 >= view_raw0 && p1 <= view_raw1) {
+        /* inside what the view was made for: if a closer view would do,
+         * zoom in after two seconds */
         int t, h;
         ideal_view(p0, p1, &t, &h);
         if (t == view_top && h == view_h) { smaller_frames = 0; return; }
@@ -267,7 +280,7 @@ static const uint16_t *view_pixels(void)
 static void present(void)
 {
     update_view();
-    plat_present(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
+    plat_present(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch, tv_lines());
 }
 
 void black_screen_now(void)
@@ -459,18 +472,24 @@ static void ingame_menu(void)
         } else {
             snprintf(disk_line, sizeof disk_line, cfg.ndisks ? "Only one disk" : "No floppy disk");
         }
-        const char *screen_line = screen_sharp ? "Picture: sharp (may cut edges)" : "Picture: fit to screen";
+        char screen_line[48];
+        if (!screen_sharp) snprintf(screen_line, sizeof screen_line, "Picture: fit to screen");
+        else if (!screen_shift) snprintf(screen_line, sizeof screen_line, "Picture: sharp  <up  down>");
+        else snprintf(screen_line, sizeof screen_line, "Picture: sharp, %s %d <up down>", screen_shift > 0 ? "up" : "down",
+                      screen_shift > 0 ? screen_shift : -screen_shift);
         const char *items[M_COUNT] = {"Back to the game", disk_line, screen_line, "Reset the Amiga",
                                       "Quit to the game list"};
         osd_draw_menu(cfg.name, items, M_COUNT, sel, "A choose   B back");
-        plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch());
+        plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch(), tv_lines());
 
         plat_sleep_us(16000);
         plat_read_pads(pads);
         uint32_t b = pads[0].buttons;
-        int ly = pads[0].ly;
+        int ly = pads[0].ly, lx = pads[0].lx;
         if (ly < -16000) b |= PAD_UP;
         if (ly > 16000) b |= PAD_DOWN;
+        if (lx < -16000) b |= PAD_LEFT;
+        if (lx > 16000) b |= PAD_RIGHT;
         uint32_t pressed = b & ~prev;
         uint64_t now = plat_time_us();
         if (b & (PAD_UP | PAD_DOWN)) {               /* key repeat while held */
@@ -478,6 +497,14 @@ static void ingame_menu(void)
             else if ((uint32_t)(now / 1000) - held_since > 350) { pressed |= b & (PAD_UP | PAD_DOWN); held_since += 90; }
         }
         prev = b;
+        if (sel == M_SCREEN && screen_sharp && (pressed & (PAD_LEFT | PAD_RIGHT))) {
+            /* move the sharp picture: left = up, right = down */
+            screen_shift += (pressed & PAD_LEFT) ? 4 : -4;
+            if (screen_shift > 40) screen_shift = 40;
+            if (screen_shift < -40) screen_shift = -40;
+            set_view(view_raw0, view_raw1);
+            osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
+        }
         if (pressed & PAD_UP)   sel = (sel + M_COUNT - 1) % M_COUNT;
         if (pressed & PAD_DOWN) sel = (sel + 1) % M_COUNT;
         if (pressed & (PAD_B | PAD_START)) break;
@@ -570,7 +597,7 @@ static void crash_screen(void)
     if (!view_h) update_view();
     osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
     osd_draw_menu("The emulator crashed", lines, 2, -1, "A: back to the game list");
-    plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch());
+    plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch(), tv_lines());
     plat_pad pads[4];
     for (int held = 1;;) {      /* wait for the buttons to be let go first */
         plat_read_pads(pads);

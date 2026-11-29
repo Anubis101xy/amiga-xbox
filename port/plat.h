@@ -8,22 +8,9 @@ extern "C" {
 
 /* Switches the display to the emulator's 16-bit (RGB565) mode. */
 void plat_video_start(void);
-/* Shows one Amiga frame: w is 320 or 640, h is how many picture lines to fit
- * on the 480-line screen (see plat_source_line). */
-void plat_present(const uint16_t *pixels, int w, int h, int pitch_bytes);
-
-/* Which of h picture lines goes on screen line y (0-479), or -1 for none:
- * up to 240 lines are shown doubled (sharp) and centred, more are scaled
- * down to fit, each screen line taking the picture line under its middle. */
-static inline int plat_source_line(int y, int h)
-{
-    if (h <= 240) {
-        int top = 240 - h;
-        return (y < top || y >= top + 2 * h) ? -1 : (y - top) / 2;
-    }
-    if (h > 480) h = 480;
-    return ((2 * y + 1) * h) / 960;
-}
+/* Shows one Amiga frame: h picture lines of w (320 or 640) pixels, as
+ * `lines` lines on the TV, each doubled (see screen.c). */
+void plat_present(const uint16_t *pixels, int w, int h, int pitch_bytes, int lines);
 void plat_video_stop(void);
 
 enum {

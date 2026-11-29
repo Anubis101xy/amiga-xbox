@@ -31,6 +31,11 @@ typedef struct {
     int  hires;       /* 1: 640-pixel display (Workbench), 0: 320 (games) */
     int  no_sound;    /* 1: no sound (speed tests) */
 
+    /* Picture on the TV (amiga-xbox.ini, can be changed in the game menu) */
+    int  picture_sharp;   /* 1: exact line doubling, cropped to 240 lines */
+    int  picture_lines;   /* fit mode: TV lines used, in Amiga lines (160-240) */
+    int  picture_shift;   /* sharp mode: move the picture up (+) or down (-) */
+
     char name[96];    /* shown in the in-game menu */
 } emu_config;
 

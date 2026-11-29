@@ -38,6 +38,9 @@ typedef struct {
     char game_dirs[MAX_GAME_DIRS][MAX_PATH];
     char rom_dir[MAX_PATH];
     int  refresh;               /* 0 = automatic, 50 or 60 */
+    int  picture_sharp;         /* picture=sharp */
+    int  picture_lines;         /* picture_lines= (fit mode) */
+    int  picture_shift;         /* picture_shift= (sharp mode) */
 } settings_t;
 
 extern settings_t settings;
