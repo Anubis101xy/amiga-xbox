@@ -271,9 +271,15 @@ void REGPARAM2 rtarea_bput (uaecptr addr, uae_u32 value)
 #ifdef USE_AUTOCONFIG
 static int trace_traps = 1;
 
+/* amiga-xbox: for the start-up watchdog in port/glue.cpp */
+volatile const char *amigaxbox_last_trap = "";
+volatile unsigned long amigaxbox_trap_count = 0;
+
 void REGPARAM2 call_calltrap(int func)
 {
     uae_u32 retval = 0;
+    amigaxbox_last_trap = trapstr[func];
+    amigaxbox_trap_count++;
     int has_retval = (trapmode[func] & TRAPFLAG_NO_RETVAL) == 0;
     int implicit_rts = (trapmode[func] & TRAPFLAG_DORET) != 0;
 

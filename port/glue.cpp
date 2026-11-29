@@ -442,6 +442,27 @@ extern "C" void core_log(const char *fmt, ...)
     if (++count == 300) plat_log("core: (no more core messages)");
 }
 
+/* ------------------------------------------------------------ watchdog */
+
+extern volatile const char *amigaxbox_last_trap;
+extern volatile unsigned long amigaxbox_trap_count;
+extern volatile unsigned long amigaxbox_sound_callbacks;
+unsigned m68k_get_pc(void);
+
+/* Logs progress once a second for the first half minute, from its own
+ * thread, so a freeze shows whether the Amiga is still running. */
+static int watchdog(void *arg)
+{
+    (void)arg;
+    for (int s = 1; s <= 30; s++) {
+        SDL_Delay(1000);
+        plat_log("watch %2ds: frames %lu, traps %lu (last %s), cpu pc %08X, sound callbacks %lu",
+                 s, frames_shown, amigaxbox_trap_count, (const char *)amigaxbox_last_trap,
+                 m68k_get_pc(), amigaxbox_sound_callbacks);
+    }
+    return 0;
+}
+
 /* ------------------------------------------------------------ entry */
 
 extern "C" void emu_run(const emu_config *c)
@@ -450,6 +471,7 @@ extern "C" void emu_run(const emu_config *c)
     cur_disk = 0;
     plat_log("emu_run: %s", cfg.name);
     plat_log("starting the core");
+    SDL_CreateThread(watchdog, "watchdog", NULL);
     char arg0[] = "amiga-xbox";
     char *argv[] = {arg0, NULL};
     real_main(1, argv);

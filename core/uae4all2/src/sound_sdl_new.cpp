@@ -102,8 +102,10 @@ static uae_sem_t sound_sem, callback_sem;
 #define MIN(X,Y) ((X) < (Y) ? (X) : (Y))
 static int cnt = 0;
 
+volatile unsigned long amigaxbox_sound_callbacks = 0; /* amiga-xbox: watchdog */
 static void sound_thread_mixer(void *ud, Uint8 *stream, int len)
 {
+	amigaxbox_sound_callbacks++;
 	if (sound_thread_exit) return;
 	int sem_val;
 	sound_thread_active = 1;
