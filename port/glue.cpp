@@ -189,7 +189,7 @@ void graphics_leave(void)
 void switch_to_hw_sdl(int first_time)
 {
     (void)first_time;
-    plat_video_start();
+    plat_video_start(cfg.video_pal);
     graphics_init();
     plat_log("core set up, starting the Amiga");
 }
@@ -455,9 +455,40 @@ static void insert_disk(int k)
     plat_log("disk change: DF0 = %s", uae4all_image_file0);
 }
 
+/* Switches the TV signal and asks to keep it: if A isn't pressed within ten
+ * seconds (say the TV shows nothing), it goes back on its own. */
+static void switch_tv_signal(int pal)
+{
+    int was = plat_video_is_pal();
+    plat_video_set_pal(pal);
+    if (!pal) {
+        if (cfg.save_setting) cfg.save_setting("video", "own");
+        return;
+    }
+    int held = 1;                        /* the A that chose this: wait for a new press */
+    for (uint64_t start = plat_time_us(), now = start; now - start < 10000000u; now = plat_time_us()) {
+        char line[48];
+        snprintf(line, sizeof line, "Press A to keep it (%d)", 10 - (int)((now - start) / 1000000u));
+        const char *items[2] = {"Can you see this?", line};
+        osd_draw_menu("PAL 50 Hz picture", items, 2, -1, "B: go back");
+        plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch(), tv_lines());
+        plat_sleep_us(30000);
+        plat_read_pads(pads);
+        if (!(pads[0].buttons & PAD_A)) held = 0;
+        else if (!held) {
+            if (cfg.save_setting) cfg.save_setting("video", "pal50");
+            plat_log("tv: PAL 50 Hz kept");
+            return;
+        }
+        if (pads[0].buttons & PAD_B) break;
+    }
+    plat_log("tv: PAL 50 Hz not confirmed, going back");
+    plat_video_set_pal(was);
+}
+
 static void ingame_menu(void)
 {
-    enum { M_RESUME, M_DISK, M_SCREEN, M_RESET, M_QUIT, M_COUNT };
+    enum { M_RESUME, M_DISK, M_SCREEN, M_TV, M_RESET, M_QUIT, M_COUNT };
     int sel = 0;
     pause_sound();
     if (!view_h) update_view();
@@ -477,7 +508,9 @@ static void ingame_menu(void)
         else if (!screen_shift) snprintf(screen_line, sizeof screen_line, "Picture: sharp  <up  down>");
         else snprintf(screen_line, sizeof screen_line, "Picture: sharp, %s %d <up down>", screen_shift > 0 ? "up" : "down",
                       screen_shift > 0 ? screen_shift : -screen_shift);
-        const char *items[M_COUNT] = {"Back to the game", disk_line, screen_line, "Reset the Amiga",
+        const char *tv_line = !plat_video_pal_possible() ? "TV signal: console's own"
+                            : plat_video_is_pal() ? "TV signal: PAL 50 Hz" : "TV signal: console's own";
+        const char *items[M_COUNT] = {"Back to the game", disk_line, screen_line, tv_line, "Reset the Amiga",
                                       "Quit to the game list"};
         osd_draw_menu(cfg.name, items, M_COUNT, sel, "A choose   B back");
         plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch(), tv_lines());
@@ -504,6 +537,11 @@ static void ingame_menu(void)
             if (screen_shift < -40) screen_shift = -40;
             set_view(view_raw0, view_raw1);
             osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
+            if (cfg.save_setting) {
+                char v[16];
+                snprintf(v, sizeof v, "%d", screen_shift);
+                cfg.save_setting("picture_shift", v);
+            }
         }
         if (pressed & PAD_UP)   sel = (sel + M_COUNT - 1) % M_COUNT;
         if (pressed & PAD_DOWN) sel = (sel + 1) % M_COUNT;
@@ -515,7 +553,12 @@ static void ingame_menu(void)
                 screen_sharp = !screen_sharp;
                 view_h = 0;                  /* frame the picture again */
                 plat_log("picture: %s", screen_sharp ? "sharp" : "fit");
+                if (cfg.save_setting) cfg.save_setting("picture", screen_sharp ? "sharp" : "fit");
                 break;
+            }
+            if (sel == M_TV && plat_video_pal_possible()) {
+                switch_tv_signal(!plat_video_is_pal());
+                continue;                    /* back to the menu, in the new mode */
             }
             if (sel == M_RESET) { uae_reset(); break; }
             if (sel == M_QUIT) { plat_log("quit"); plat_video_stop(); plat_back_to_menu(); }

@@ -6,8 +6,12 @@
 extern "C" {
 #endif
 
-/* Switches the display to the emulator's 16-bit (RGB565) mode. */
-void plat_video_start(void);
+/* Switches the display to the emulator's 16-bit (RGB565) mode; pal: PAL
+ * 50 Hz output even on an NTSC console (until the game list starts again). */
+void plat_video_start(int pal);
+void plat_video_set_pal(int pal);
+int  plat_video_is_pal(void);
+int  plat_video_pal_possible(void);
 /* Shows one Amiga frame: h picture lines of w (320 or 640) pixels, as
  * `lines` lines on the TV, each doubled (see screen.c). */
 void plat_present(const uint16_t *pixels, int w, int h, int pitch_bytes, int lines);

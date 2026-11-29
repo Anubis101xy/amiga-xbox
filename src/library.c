@@ -28,6 +28,9 @@ static const char default_settings[] =
     "; picture_lines = fit: how much of the TV to use, 160-240 (240 = all of it).\r\n"
     ";             Lower it if your TV cuts off the top and bottom.\r\n"
     "; picture_shift = sharp: move the picture up (+) or down (-), in lines.\r\n"
+    "; video     = own: the console's own TV mode. pal50: PAL 50 Hz while a game\r\n"
+    ";             runs, also on an NTSC console (nothing is changed in the\r\n"
+    ";             EEPROM). Set it from the game menu, which checks you can see it.\r\n"
     "\r\n"
     "games_dir=D:\\games\r\n"
     "games_dir=D:\\amigadisks\r\n"
@@ -35,7 +38,10 @@ static const char default_settings[] =
     "refresh=auto\r\n"
     "picture=fit\r\n"
     "picture_lines=228\r\n"
-    "picture_shift=0\r\n";
+    "picture_shift=0\r\n"
+    "video=own\r\n";
+
+static const char *settings_path_used;
 
 static void strip_slash(char *p)
 {
@@ -47,6 +53,7 @@ static void strip_slash(char *p)
 void settings_load(const char *path)
 {
     memset(&settings, 0, sizeof settings);
+    settings_path_used = path;
     FILE *f = fopen(path, "rb");
     if (!f) {
         log_printf("settings: %s not found, writing defaults", path);
@@ -74,6 +81,8 @@ void settings_load(const char *path)
             settings.picture_lines = atoi(val);
         } else if (!str_icmp(key, "picture_shift")) {
             settings.picture_shift = atoi(val);
+        } else if (!str_icmp(key, "video")) {
+            settings.video_pal = !str_icmp(val, "pal50") || !str_icmp(val, "pal");
         } else if (!str_icmp(key, "rom_dir")) {
             str_copy(settings.rom_dir, MAX_PATH, val);
             strip_slash(settings.rom_dir);
@@ -90,8 +99,44 @@ void settings_load(const char *path)
     if (settings.picture_lines < 160 || settings.picture_lines > 240) settings.picture_lines = 228;
     if (settings.picture_shift < -40 || settings.picture_shift > 40) settings.picture_shift = 0;
     log_printf("settings: rom_dir=%s refresh=%d", settings.rom_dir, settings.refresh);
-    log_printf("settings: picture=%s picture_lines=%d picture_shift=%d", settings.picture_sharp ? "sharp" : "fit",
-               settings.picture_lines, settings.picture_shift);
+    log_printf("settings: picture=%s picture_lines=%d picture_shift=%d video=%s", settings.picture_sharp ? "sharp" : "fit",
+               settings.picture_lines, settings.picture_shift, settings.video_pal ? "pal50" : "own");
+}
+
+void settings_save_value(const char *key, const char *value)
+{
+    const char *path = settings_path_used;
+    if (!path) return;
+    static char text[16384], out[16384 + 256];
+    size_t n = 0, o = 0;
+    FILE *f = fopen(path, "rb");
+    if (f) { n = fread(text, 1, sizeof text - 1, f); fclose(f); }
+    text[n] = 0;
+    bool done = false;
+    size_t klen = strlen(key);
+    for (char *line = text; *line;) {
+        char *end = strchr(line, '\n');
+        size_t len = end ? (size_t)(end - line + 1) : strlen(line);
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        char *q = p + klen;
+        while (*q == ' ' || *q == '\t') q++;
+        if (!done && !str_icmp_n(p, key, klen) && *q == '=') {
+            o += snprintf(out + o, sizeof out - o, "%s=%s\r\n", key, value);
+            done = true;
+        } else if (o + len < sizeof out) {
+            memcpy(out + o, line, len);
+            o += len;
+        }
+        line += len;
+    }
+    if (!done) {
+        if (o && out[o - 1] != '\n') o += snprintf(out + o, sizeof out - o, "\r\n");
+        o += snprintf(out + o, sizeof out - o, "%s=%s\r\n", key, value);
+    }
+    f = fopen(path, "wb");
+    if (f) { fwrite(out, 1, o, f); fclose(f); }
+    log_printf("settings: saved %s=%s", key, value);
 }
 
 /* ------------------------------------------------------------ games */

@@ -15,25 +15,65 @@
 #define FB_W 640
 #define FB_H 480
 
-static int video_on;
+static int video_on, pal_on, normal_refresh;
 static uint8_t *menu_fb;              /* the frame buffer nxdk set up */
 static uint8_t *bufs[3];              /* ours: drawn into in turn, shown when done */
 static int next_buf;
 
-void plat_video_start(void)
+/* in nxdk's hal (video.c) but not in its header: sets a mode by its kernel
+ * mode number, without XVideoSetMode's check of the console's region */
+void XVideoInit(DWORD dwMode, int width, int height, int bpp);
+
+/* The kernel's 640x480 PAL 50 Hz mode for the AV cable in use (from nxdk's
+ * table), or 0 if the cable can't do PAL (VGA). */
+static DWORD pal50_mode(void)
 {
-    if (video_on) return;
-    VIDEO_MODE cur = XVideoGetMode();
-    /* same refresh as the menu (50 or 60 Hz), 16 bits per pixel (RGB565) */
-    if (!XVideoSetMode(FB_W, FB_H, 16, cur.refresh))
-        XVideoSetMode(FB_W, FB_H, 16, REFRESH_DEFAULT);
+    switch (XVideoGetEncoderSettings() & VIDEO_ADAPTER_MASK) {
+    case AV_PACK_SCART:    return 0x60030307;     /* RGB */
+    case AV_PACK_HDTV:     return 0x48030314;     /* component, 480i timing */
+    case AV_PACK_STANDARD:
+    case AV_PACK_SVIDEO:
+    case AV_PACK_RFU:      return 0x44030307;
+    default:               return 0;
+    }
+}
+
+static void set_mode(int pal)
+{
+    if (pal && pal50_mode()) {
+        /* PAL 50 Hz only while the emulator runs: nothing is written to the
+         * EEPROM, the game list sets the console's own mode again */
+        XVideoInit(pal50_mode(), FB_W, FB_H, 16);
+        pal_on = 1;
+    } else {
+        if (!XVideoSetMode(FB_W, FB_H, 16, normal_refresh))
+            XVideoSetMode(FB_W, FB_H, 16, REFRESH_DEFAULT);
+        pal_on = 0;
+    }
     /* every Amiga line is doubled, so the encoder's flicker filter (level 5
      * by default) would only blur it */
     XVideoSetFlickerFilter(0);
     XVideoSetSoftenFilter(FALSE);
-    VIDEO_MODE vm = XVideoGetMode();
     menu_fb = XVideoGetFB();
     memset(menu_fb, 0, FB_W * FB_H * 2);
+}
+
+int plat_video_pal_possible(void) { return pal50_mode() != 0; }
+int plat_video_is_pal(void) { return pal_on; }
+
+void plat_video_set_pal(int pal)
+{
+    if (!video_on) return;
+    set_mode(pal);
+    if (pal_on) log_printf("emu video: PAL 50 Hz (mode %08lX)", (unsigned long)pal50_mode());
+    else log_printf("emu video: back to the console's own mode (%d Hz)", normal_refresh);
+}
+
+void plat_video_start(int pal)
+{
+    if (video_on) return;
+    normal_refresh = XVideoGetMode().refresh;   /* the game list's 50 or 60 Hz */
+    set_mode(pal);
     for (int i = 0; i < 3; i++) {
         bufs[i] = MmAllocateContiguousMemoryEx(FB_W * FB_H * 2, 0, 0x7FFFFFFF, 0x1000,
                                                PAGE_READWRITE | PAGE_WRITECOMBINE);
@@ -44,8 +84,8 @@ void plat_video_start(void)
         }
         memset(bufs[i], 0, FB_W * FB_H * 2);
     }
-    log_printf("emu video: %dx%d %d bpp %d Hz, %s, flicker filter off", vm.width, vm.height, vm.bpp,
-               vm.refresh, bufs[0] ? "3 buffers" : "1 buffer");
+    log_printf("emu video: 640x480 16 bpp, %s, %s, flicker filter off",
+               pal_on ? "PAL 50 Hz" : normal_refresh == 50 ? "50 Hz" : "60 Hz", bufs[0] ? "3 buffers" : "1 buffer");
     video_on = 1;
 }
 
@@ -59,7 +99,7 @@ void plat_video_stop(void)
 
 void plat_present(const uint16_t *pixels, int w, int h, int pitch, int lines)
 {
-    if (!video_on) plat_video_start();
+    if (!video_on) plat_video_start(0);
     uint8_t *dst = bufs[0] ? bufs[next_buf] : menu_fb;
     screen_render(dst, FB_W * 2, pixels, w, h, pitch, lines);
     if (bufs[0]) {

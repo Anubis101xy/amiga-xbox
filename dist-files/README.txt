@@ -30,8 +30,8 @@ Game controls
   D-pad / left stick   joystick         A  fire      B  second fire
   Right stick          mouse            R trigger  left click   L trigger  right click
   X  Space   Y  Return   Back  Esc   Black  F1   White  F2
-  Start                game menu: insert next disk, picture fit/sharp, reset,
-                       quit to the list
+  Start                game menu: insert next disk, picture fit/sharp,
+                       TV signal (PAL 50 Hz), reset, quit to the list
 
 Settings
   amiga-xbox.ini next to default.xbe: games_dir= (up to 8), rom_dir=, refresh=
@@ -39,6 +39,10 @@ Settings
   (160-240) sets how much of the TV it uses - lower it if the TV cuts off the
   top and bottom. sharp doubles every line exactly but cuts tall pictures;
   picture_shift= moves it up (+) or down (-). Both can be changed with Start.
+  video=pal50 sends PAL 50 Hz to the TV while a game runs, also on an NTSC
+  console, so PAL games scroll smoothly. Nothing is written to the EEPROM:
+  the game list is back in the console's own mode. Turn it on from the game
+  menu (TV signal), which goes back by itself if you don't press A.
   amiga-xbox.log is written each run and helps if something goes wrong.
 
 Licence: GPL version 2 or later (LICENSE). Emulation by UAE4All2 (GPL v2).

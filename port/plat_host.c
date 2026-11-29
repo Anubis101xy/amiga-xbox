@@ -18,7 +18,11 @@
 static unsigned long frame;
 static uint32_t screen[640 * 480];
 
-void plat_video_start(void) {}
+static int host_pal;
+void plat_video_start(int pal) { host_pal = pal; }
+void plat_video_set_pal(int pal) { host_pal = pal; }
+int  plat_video_is_pal(void) { return host_pal; }
+int  plat_video_pal_possible(void) { return 1; }
 void plat_video_stop(void) {}
 
 static int listed(const char *env, unsigned long n)

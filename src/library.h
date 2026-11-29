@@ -41,7 +41,11 @@ typedef struct {
     int  picture_sharp;         /* picture=sharp */
     int  picture_lines;         /* picture_lines= (fit mode) */
     int  picture_shift;         /* picture_shift= (sharp mode) */
+    int  video_pal;             /* video=pal50 */
 } settings_t;
+
+/* Sets key=value in amiga-xbox.ini, replacing the key's line or adding one. */
+void settings_save_value(const char *key, const char *value);
 
 extern settings_t settings;
 extern game_t     games[MAX_GAMES];

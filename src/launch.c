@@ -59,6 +59,8 @@ bool launch_plan(const game_t *g, emu_config *c, char *runs_as, size_t runs_n, c
     c->picture_sharp = settings.picture_sharp;
     c->picture_lines = settings.picture_lines ? settings.picture_lines : 228;
     c->picture_shift = settings.picture_shift;
+    c->video_pal = settings.video_pal;
+    c->save_setting = settings_save_value;
 
     switch (g->type) {
     case GAME_FLOPPY:
