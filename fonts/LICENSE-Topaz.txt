@@ -1,0 +1,22 @@
+Topaz_a500.ttf is from 'Multi Platform Amiga Fonts' by dMG/t!s^dS!
+https://github.com/rewtnull/amigafonts
+
+These fonts are released under the GPL-FE license:
+
+      http://www.gnu.org/licenses/gpl-faq.html#FontException
+
+
+      Topaz is Â© AmigaInc.
+      ttf, fon, eot, raw & psf v1/v2 versions of Topaz are Â© dMG/t!s^dS!
+      ttf, fon, eot, raw & psf v1/v2 versions of TopazPlus are Â© dMG/t!s^dS!
+
+      P0T-NOoDLE is Â© Leo "Nudel" Davidson
+      ttf, fon, eot, raw & psf v1/v2 versions are Â© dMG/t!s^dS!
+
+      MicroKnight is Â© Niels Krogh "NÃ¶lb/Grafictive" Mortensen
+      ttf, fon, eot, raw & psf v1/v2 versions of MicroKnight are Â© dMG/t!s^dS!
+      ttf, fon, eot, raw & psf v1/v2 versions of MicroKnightPlus are
+      Â© dMG/t!s^dS!
+
+      mO'sOul is Â© Desoto/Mo'Soul
+      ttf, fon, eot, raw & psf v1/v2 versions are Â© dMG/t!s^dS!

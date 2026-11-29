@@ -1,0 +1,8 @@
+bin/
+*.obj
+*.d
+*.lib
+main.exe
+*.iso
+dist/
+AmigaXbox.zip

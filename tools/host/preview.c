@@ -1,0 +1,26 @@
+/* Renders the stage 1 menu to a PPM image on the host, using the real
+ * drawing and scanning code. usage: preview GAMES_DIR ROM_DIR OUT.ppm [request] */
+#define main app_main
+#include "../../src/main.c"
+#undef main
+int main(int argc, char **argv)
+{
+    snprintf(video_info, sizeof video_info, "PAL 50Hz");
+    settings.ngame_dirs = 1;
+    str_copy(settings.game_dirs[0], MAX_PATH, argv[1]);
+    str_copy(settings.rom_dir, MAX_PATH, argv[2]);
+    pads[0] = &host_pad;
+    rescan();
+    move_sel(3);
+    show_request = argc > 4;
+    draw_all();
+    FILE *f = fopen(argv[3], "wb");
+    fprintf(f, "P6\n%d %d\n255\n", SCREEN_W, SCREEN_H);
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
+        uint32_t c = gfx_fb[i];
+        unsigned char rgb[3] = { c >> 16, c >> 8, c };
+        fwrite(rgb, 1, 3, f);
+    }
+    fclose(f);
+    return 0;
+}
