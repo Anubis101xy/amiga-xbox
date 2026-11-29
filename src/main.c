@@ -15,7 +15,7 @@
 #include "library.h"
 
 #define APP_NAME    "Amiga Xbox"
-#define APP_VERSION "0.1 test"
+#define APP_VERSION "0.1.1 test"
 
 #define SETTINGS_PATH "D:\\amiga-xbox.ini"
 #define LOG_PATH      "D:\\amiga-xbox.log"
@@ -45,7 +45,7 @@ static void pad_added(int index)
     if (!c) return;
     for (int i = 0; i < MAX_PADS; i++)
         if (!pads[i]) { pads[i] = c; break; }
-    log_printf("pad: added, port %d, '%s'", SDL_GameControllerGetPlayerIndex(c) + 1,
+    log_printf("pad: added, port %d, '%s'", SDL_GameControllerGetPlayerIndex(c),
                SDL_GameControllerName(c) ? SDL_GameControllerName(c) : "?");
 }
 
@@ -111,7 +111,9 @@ static int pad_ports(char *out, size_t n)
     for (int i = 0; i < MAX_PADS; i++) {
         if (!pads[i]) continue;
         char tmp[16];
-        snprintf(tmp, sizeof tmp, "%s%d", count ? "," : "", SDL_GameControllerGetPlayerIndex(pads[i]) + 1);
+        int port = SDL_GameControllerGetPlayerIndex(pads[i]);   /* 1-4 on nxdk */
+        if (port >= 1 && port <= 4) snprintf(tmp, sizeof tmp, "%s%d", count ? "," : "", port);
+        else                        snprintf(tmp, sizeof tmp, "%s?", count ? "," : "");
         strncat(out, tmp, n - strlen(out) - 1);
         count++;
     }
@@ -123,6 +125,7 @@ static int pad_ports(char *out, size_t n)
 static int sel, top;
 static bool show_request;
 static char video_info[32];
+static char drives_found[16];
 
 static void format_size(char *out, size_t n, uint32_t size)
 {
@@ -168,7 +171,10 @@ static void draw_list(void)
             gfx_text(ix0 + 16, y, settings.game_dirs[i], COL_ORANGE, iw - 16);
         y += 18;
         gfx_text(ix0, y, "or edit D:\\amiga-xbox.ini,", COL_WHITE, iw); y += 18;
-        gfx_text(ix0, y, "then press Y to look again.", COL_WHITE, iw);
+        gfx_text(ix0, y, "then press Y to look again.", COL_WHITE, iw); y += 36;
+        char d[48];
+        snprintf(d, sizeof d, "Drives found: %s", drives_found);
+        gfx_text(ix0, y, d, COL_WHITE, iw);
         return;
     }
     for (int r = 0; r < LIST_ROWS && top + r < ngames; r++) {
@@ -269,6 +275,77 @@ static void draw_all(void)
     if (show_request) draw_request();
 }
 
+
+/* ------------------------------------------------------------ drives, video */
+
+static void list_drive(char letter)
+{
+    char pattern[8];
+    snprintf(pattern, sizeof pattern, "%c:\\*", letter);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) { log_printf("drive %c: can't list", letter); return; }
+    char line[400] = "";
+    int n = 0;
+    do {
+        if (n++ >= 40) { strncat(line, " ...", sizeof line - strlen(line) - 1); break; }
+        strncat(line, n > 1 ? ", " : "", sizeof line - strlen(line) - 1);
+        strncat(line, fd.cFileName, sizeof line - strlen(line) - 1);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) strncat(line, "\\", sizeof line - strlen(line) - 1);
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    log_printf("drive %c: %s", letter, line);
+}
+
+/* Mounts the usual hard disk partitions and logs what is on them, so a
+ * games_dir that finds nothing can be traced from the log. */
+static void mount_drives(void)
+{
+    static const struct { char letter; const char *dev; } parts[] = {
+        {'C', "\\Device\\Harddisk0\\Partition2\\"},
+        {'E', "\\Device\\Harddisk0\\Partition1\\"},
+        {'F', "\\Device\\Harddisk0\\Partition6\\"},
+        {'G', "\\Device\\Harddisk0\\Partition7\\"},
+    };
+    drives_found[0] = 'D';
+    drives_found[1] = 0;
+    list_drive('D');
+    for (size_t i = 0; i < sizeof parts / sizeof parts[0]; i++) {
+        char letter = parts[i].letter;
+        bool ok = nxIsDriveMounted(letter) || nxMountDrive(letter, parts[i].dev);
+        char probe[8];
+        snprintf(probe, sizeof probe, "%c:\\", letter);
+        DWORD attr = ok ? GetFileAttributesA(probe) : INVALID_FILE_ATTRIBUTES;
+        log_printf("drive %c: %s -> %s", letter, parts[i].dev,
+                   !ok ? "mount failed" : attr == INVALID_FILE_ATTRIBUTES ? "mounted, not readable" : "ok");
+        if (ok && attr != INVALID_FILE_ATTRIBUTES) {
+            size_t n = strlen(drives_found);
+            drives_found[n] = ' ';
+            drives_found[n + 1] = letter;
+            drives_found[n + 2] = 0;
+            list_drive(letter);
+        }
+    }
+}
+
+/* PAL consoles get 50 Hz, which is what most Amiga games were made for,
+ * unless amiga-xbox.ini says refresh=60. */
+static void setup_video(void)
+{
+    static const char *std_names[] = {"?", "NTSC", "NTSC-J", "PAL", "PAL-M"};
+    DWORD enc = XVideoGetEncoderSettings();
+    int std = (int)((enc & VIDEO_STANDARD_MASK) >> 8);
+    bool pal = std == 3;
+    int want = settings.refresh ? settings.refresh : (pal ? REFRESH_50HZ : REFRESH_DEFAULT);
+    BOOL ok = XVideoSetMode(SCREEN_W, SCREEN_H, 32, want);
+    if (!ok && want != REFRESH_DEFAULT) ok = XVideoSetMode(SCREEN_W, SCREEN_H, 32, REFRESH_DEFAULT);
+    VIDEO_MODE vm = XVideoGetMode();
+    snprintf(video_info, sizeof video_info, "%s %dHz", std >= 1 && std <= 4 ? std_names[std] : "?", vm.refresh);
+    log_printf("video: encoder 0x%08X, standard %s, asked %d Hz -> %s %dx%d %d bpp %d Hz", (unsigned)enc,
+               std >= 1 && std <= 4 ? std_names[std] : "?", want, ok ? "ok" : "FAILED",
+               vm.width, vm.height, vm.bpp, vm.refresh);
+}
+
 /* ------------------------------------------------------------ main */
 
 static void move_sel(int delta)
@@ -290,21 +367,12 @@ static void rescan(void)
 
 int main(void)
 {
-    XVideoSetMode(SCREEN_W, SCREEN_H, 32, REFRESH_DEFAULT);
-    VIDEO_MODE vm = XVideoGetMode();
-    DWORD enc = XVideoGetEncoderSettings();
-    snprintf(video_info, sizeof video_info, "%s %dHz",
-             (enc & VIDEO_50Hz) ? "PAL" : "NTSC", vm.refresh ? vm.refresh : ((enc & VIDEO_50Hz) ? 50 : 60));
-
-    /* other hard disk partitions, so games_dir can point at them */
-    nxMountDrive('E', "\\Device\\Harddisk0\\Partition1\\");
-    nxMountDrive('F', "\\Device\\Harddisk0\\Partition6\\");
-    nxMountDrive('G', "\\Device\\Harddisk0\\Partition7\\");
-
     log_open(LOG_PATH);
     log_printf("%s %s", APP_NAME, APP_VERSION);
-    log_printf("video: %dx%d %d bpp, refresh %d, encoder 0x%08X", vm.width, vm.height, vm.bpp, vm.refresh,
-               (unsigned)enc);
+
+    mount_drives();
+    settings_load(SETTINGS_PATH);
+    setup_video();
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
         log_printf("SDL_Init failed: %s", SDL_GetError());
@@ -321,7 +389,6 @@ int main(void)
     }
     log_printf("video: window surface %s", SDL_GetPixelFormatName(screen->format->format));
 
-    settings_load(SETTINGS_PATH);
     rescan();
 
     bool running = true, dirty = true;

@@ -35,6 +35,7 @@ typedef struct {
     int  ngame_dirs;
     char game_dirs[MAX_GAME_DIRS][MAX_PATH];
     char rom_dir[MAX_PATH];
+    int  refresh;               /* 0 = automatic, 50 or 60 */
 } settings_t;
 
 extern settings_t settings;
