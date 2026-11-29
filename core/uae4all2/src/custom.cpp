@@ -1461,8 +1461,17 @@ static __inline__ void decide_fetch (int hpos)
 	last_fetch_hpos = hpos;
 }
 
+/* amiga-xbox: first and last line with bitplane DMA in this frame and in the
+ * last finished one, so the front end can frame the picture on the TV. */
+static int amigaxbox_bpl_first = 100000, amigaxbox_bpl_last = -1;
+int amigaxbox_frame_first = -1, amigaxbox_frame_last = -1;
+
 static __inline__ void start_bpl_dma (int hstart)
 {
+   if (vpos >= minfirstline) {   /* lines in the vertical blank are never shown */
+      if (vpos < amigaxbox_bpl_first) amigaxbox_bpl_first = vpos;
+      if (vpos > amigaxbox_bpl_last) amigaxbox_bpl_last = vpos;
+   }
    fetch_state = fetch_started;
    fetch_cycle = 0;
    last_fetch_hpos = hstart;
@@ -3787,6 +3796,10 @@ static void vsync_handler (void)
 	if (bplcon0 & 4)
 		lof ^= 0x8000;
 	
+	amigaxbox_frame_first = amigaxbox_bpl_last >= 0 ? amigaxbox_bpl_first : -1; /* amiga-xbox */
+	amigaxbox_frame_last = amigaxbox_bpl_last;
+	amigaxbox_bpl_first = 100000;
+	amigaxbox_bpl_last = -1;
 	vsync_handle_redraw (lof, lof_changed);
 
 	if (quit_program > 0) {

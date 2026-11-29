@@ -34,12 +34,12 @@ static int listed(const char *env, unsigned long n)
 void plat_present(const uint16_t *pixels, int w, int h, int pitch)
 {
     frame++;
-    /* same scaling as the Xbox: lines doubled, lores pixels doubled */
+    /* same scaling as the Xbox (plat_source_line), lores pixels doubled */
     for (int y = 0; y < 480; y++) {
-        int sy = y / 2;
+        int sy = plat_source_line(y, h);
         for (int x = 0; x < 640; x++) {
             uint16_t p = 0;
-            if (sy < h) p = ((const uint16_t *)((const uint8_t *)pixels + sy * pitch))[w >= 640 ? x : x / 2];
+            if (sy >= 0) p = ((const uint16_t *)((const uint8_t *)pixels + sy * pitch))[w >= 640 ? x : x / 2];
             screen[y * 640 + x] = ((p >> 11) & 31) << 19 | ((p >> 5) & 63) << 10 | (p & 31) << 3;
         }
     }

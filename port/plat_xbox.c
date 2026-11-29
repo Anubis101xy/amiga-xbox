@@ -41,24 +41,32 @@ void plat_present(const uint16_t *pixels, int w, int h, int pitch)
     if (!video_on) plat_video_start();
     uint8_t *fb = XVideoGetFB();
     static uint32_t line[FB_W / 2];
-    if (h > FB_H / 2) h = FB_H / 2;
-    int top = (FB_H / 2 - h) / 2;
-    for (int y = 0; y < h; y++) {
-        const uint16_t *src = (const uint16_t *)((const uint8_t *)pixels + y * pitch);
-        const void *out;
-        if (w >= FB_W) {
-            out = src;                       /* hires: one Amiga pixel per screen pixel */
-        } else {
-            for (int x = 0; x < FB_W / 2; x++) {   /* lores: each pixel twice */
-                uint32_t p = src[x];
-                line[x] = p | (p << 16);
+    static int last_h = -1;
+    if (h > FB_H) h = FB_H;
+    if (h != last_h) {               /* picture height changed: clear the borders */
+        memset(fb, 0, FB_W * FB_H * 2);
+        last_h = h;
+    }
+    int have = -1;
+    const void *out = NULL;
+    for (int y = 0; y < FB_H; y++) {
+        int sy = plat_source_line(y, h);
+        if (sy < 0) continue;
+        if (sy != have) {
+            const uint16_t *src = (const uint16_t *)((const uint8_t *)pixels + sy * pitch);
+            if (w >= FB_W) {
+                out = src;                   /* hires: one Amiga pixel per screen pixel */
+            } else {
+                for (int x = 0; x < FB_W / 2; x++) {   /* lores: each pixel twice */
+                    uint32_t p = src[x];
+                    line[x] = p | (p << 16);
+                }
+                out = line;
             }
-            out = line;
+            have = sy;
         }
-        /* each Amiga line fills two screen lines; never read back from the
-         * frame buffer (it is write-combined and slow to read) */
-        memcpy(fb + (top + y) * 2 * FB_W * 2, out, FB_W * 2);
-        memcpy(fb + ((top + y) * 2 + 1) * FB_W * 2, out, FB_W * 2);
+        /* never read back from the frame buffer (write-combined, slow to read) */
+        memcpy(fb + y * FB_W * 2, out, FB_W * 2);
     }
 }
 

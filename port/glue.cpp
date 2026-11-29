@@ -35,6 +35,7 @@
 #include "osd.h"
 
 extern void real_main(int argc, char **argv);
+extern int moveY;                    /* drawing.cpp: first line drawn, from the top */
 
 /* ------------------------------------------------------------ settings */
 
@@ -127,7 +128,8 @@ void SetDefaultMenuSettings(int general)
     mainMenu_ntsc = cfg.ntsc;
     mainMenu_displayHires = cfg.hires;
     visibleAreaWidth = cfg.hires ? 640 : 320;
-    mainMenu_displayedLines = 240;
+    mainMenu_displayedLines = gfxHeight;   /* every line the Amiga can show; framed in present() */
+    moveY = 0;
 
     produce_sound = changed_produce_sound = cfg.no_sound ? 0 : 2;
     strcpy(romfile, cfg.kickstart);
@@ -193,9 +195,79 @@ void gp2x_init(int argc, char **argv) { (void)argc; (void)argv; }
 int lockscr(void) { return 1; }
 void unlockscr(void) {}
 
+/* ---- framing the picture on the TV
+ * The core draws every line the Amiga can show (286 on PAL). Which of them
+ * go on the 480-line screen follows the lines that actually have a picture
+ * (bitplane DMA): a picture of up to 240 lines is shown doubled and sharp,
+ * centred; a taller one (most PAL games use 256) is scaled to fit. The view
+ * grows at once when the picture gets bigger and zooms back in only after
+ * the picture has been smaller for two seconds, so it doesn't jump about. */
+extern int amigaxbox_frame_first, amigaxbox_frame_last;
+static int screen_sharp;                 /* in-game menu: never scale, crop to 240 */
+static int view_top, view_h;             /* rows of prSDLScreen on the TV */
+static int view_raw0, view_raw1;         /* the picture lines the view was made for */
+static int smaller_frames;
+
+/* The view for picture rows [r0, r1): 240 rows around a small picture, the
+ * picture itself if taller (or its middle 240 rows when sharp). */
+static void ideal_view(int r0, int r1, int *top, int *h)
+{
+    int rows = prSDLScreen->h;
+    if (screen_sharp && r1 - r0 > 240) { r0 += (r1 - r0 - 240) / 2; r1 = r0 + 240; }
+    if (r1 - r0 < 240) {
+        r0 -= (240 - (r1 - r0)) / 2;
+        if (r0 < 0) r0 = 0;
+        r1 = r0 + 240;
+        if (r1 > rows) { r1 = rows; r0 = rows - 240; }
+    }
+    *top = r0;
+    *h = r1 - r0;
+}
+
+static void set_view(int r0, int r1)
+{
+    view_raw0 = r0;
+    view_raw1 = r1;
+    ideal_view(r0, r1, &view_top, &view_h);
+    smaller_frames = 0;
+    static int logged;
+    if (logged++ < 40)
+        plat_log("picture: lines %d-%d, showing %d-%d (%d lines)", r0 + minfirstline, r1 - 1 + minfirstline,
+                 view_top + minfirstline, view_top + view_h - 1 + minfirstline, view_h);
+}
+
+static void update_view(void)
+{
+    int rows = prSDLScreen->h;
+    if (!view_h)                         /* before any picture: the usual PAL/NTSC area */
+        set_view(44 - minfirstline, (mainMenu_ntsc ? 244 : 300) - minfirstline);
+    if (amigaxbox_frame_first < 0) return;        /* blank frame: keep the view */
+    int p0 = amigaxbox_frame_first - minfirstline, p1 = amigaxbox_frame_last - minfirstline + 1;
+    if (p0 < 0) p0 = 0;
+    if (p1 > rows) p1 = rows;
+    if (p1 - p0 < 16) return;
+    if (p0 >= view_top && p1 <= view_top + view_h) {
+        /* fits: if a closer view would do, zoom in after two seconds */
+        int t, h;
+        ideal_view(p0, p1, &t, &h);
+        if (t == view_top && h == view_h) { smaller_frames = 0; return; }
+        if (++smaller_frames < 100) return;
+        set_view(p0, p1);
+    } else {
+        /* bigger or moved: grow at once, keeping what was shown before */
+        set_view(p0 < view_raw0 ? p0 : view_raw0, p1 > view_raw1 ? p1 : view_raw1);
+    }
+}
+
+static const uint16_t *view_pixels(void)
+{
+    return (const uint16_t *)((const uint8_t *)prSDLScreen->pixels + view_top * prSDLScreen->pitch);
+}
+
 static void present(void)
 {
-    plat_present((const uint16_t *)prSDLScreen->pixels, prSDLScreen->w, prSDLScreen->h, prSDLScreen->pitch);
+    update_view();
+    plat_present(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
 }
 
 void black_screen_now(void)
@@ -372,10 +444,11 @@ static void insert_disk(int k)
 
 static void ingame_menu(void)
 {
-    enum { M_RESUME, M_DISK, M_RESET, M_QUIT, M_COUNT };
+    enum { M_RESUME, M_DISK, M_SCREEN, M_RESET, M_QUIT, M_COUNT };
     int sel = 0;
     pause_sound();
-    osd_capture((const uint16_t *)prSDLScreen->pixels, prSDLScreen->w, prSDLScreen->h, prSDLScreen->pitch);
+    if (!view_h) update_view();
+    osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
 
     uint32_t prev = pads[0].buttons, held_since = 0;
     for (;;) {
@@ -386,7 +459,9 @@ static void ingame_menu(void)
         } else {
             snprintf(disk_line, sizeof disk_line, cfg.ndisks ? "Only one disk" : "No floppy disk");
         }
-        const char *items[M_COUNT] = {"Back to the game", disk_line, "Reset the Amiga", "Quit to the game list"};
+        const char *screen_line = screen_sharp ? "Picture: sharp (may cut edges)" : "Picture: fit to screen";
+        const char *items[M_COUNT] = {"Back to the game", disk_line, screen_line, "Reset the Amiga",
+                                      "Quit to the game list"};
         osd_draw_menu(cfg.name, items, M_COUNT, sel, "A choose   B back");
         plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch());
 
@@ -409,6 +484,12 @@ static void ingame_menu(void)
         if (pressed & PAD_A) {
             if (sel == M_RESUME) break;
             if (sel == M_DISK && cfg.ndisks > 1) { insert_disk(cur_disk + 1); break; }
+            if (sel == M_SCREEN) {
+                screen_sharp = !screen_sharp;
+                view_h = 0;                  /* frame the picture again */
+                plat_log("picture: %s", screen_sharp ? "sharp" : "fit");
+                break;
+            }
             if (sel == M_RESET) { uae_reset(); break; }
             if (sel == M_QUIT) { plat_log("quit"); plat_video_stop(); plat_back_to_menu(); }
         }
@@ -486,8 +567,8 @@ static void crash_screen(void)
         "in the Amiga Xbox folder.",
     };
     if (!prSDLScreen) return;
-    osd_capture((const uint16_t *)prSDLScreen->pixels, prSDLScreen->w, prSDLScreen->h,
-                prSDLScreen->pitch);
+    if (!view_h) update_view();
+    osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
     osd_draw_menu("The emulator crashed", lines, 2, -1, "A: back to the game list");
     plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch());
     plat_pad pads[4];

@@ -30,7 +30,8 @@ Game controls
   D-pad / left stick   joystick         A  fire      B  second fire
   Right stick          mouse            R trigger  left click   L trigger  right click
   X  Space   Y  Return   Back  Esc   Black  F1   White  F2
-  Start                game menu: insert next disk, reset, quit to the list
+  Start                game menu: insert next disk, picture fit/sharp, reset,
+                       quit to the list
 
 Settings
   amiga-xbox.ini next to default.xbe: games_dir= (up to 8), rom_dir=, refresh=

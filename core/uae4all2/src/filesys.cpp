@@ -152,10 +152,46 @@ int is_hardfile (struct uaedev_mount_info *mountinfo, int unit_no)
     return mountinfo->ui[unit_no].volname == 0;
 }
 
+#ifdef NXDK
+/* amiga-xbox: the Xbox can't open a file a second time while it is open for
+ * writing (no write sharing), but the core keeps two copies of the mount
+ * list, each with the image open. So the copies share one FILE, counted here. */
+static struct { FILE *f; int refs; } hf_shared[16];
+
+static void hf_track (FILE *f)
+{
+    for (int i = 0; f && i < 16; i++)
+	if (!hf_shared[i].f) { hf_shared[i].f = f; hf_shared[i].refs = 1; return; }
+}
+
+static FILE *hf_share (FILE *f)
+{
+    for (int i = 0; f && i < 16; i++)
+	if (hf_shared[i].f == f) { hf_shared[i].refs++; return f; }
+    return f;
+}
+
+static void hf_close (FILE *f)
+{
+    for (int i = 0; i < 16; i++)
+	if (hf_shared[i].f == f) {
+	    if (--hf_shared[i].refs > 0)
+		return;
+	    hf_shared[i].f = 0;
+	    break;
+	}
+    fclose (f);
+}
+#endif
+
 static void close_filesys_unit (UnitInfo *uip)
 {
     if (uip->hf.fd != 0)
+#ifdef NXDK
+	hf_close (uip->hf.fd);
+#else
  	fclose (uip->hf.fd);
+#endif
     if (uip->volname != 0)
 	free (uip->volname);
     if (uip->devname != 0)
@@ -235,6 +271,9 @@ static char *set_filesys_unit_1 (struct uaedev_mount_info *mountinfo, int nr,
 	}
 	if (ui->hf.fd == 0)
 	    return "Hardfile not found";
+#ifdef NXDK
+	hf_track (ui->hf.fd);
+#endif
 
 	if (secspertrack < 1 || secspertrack > 32767
 	    || surfaces < 1 || surfaces > 1023
@@ -413,8 +452,8 @@ struct uaedev_mount_info *dup_mountinfo (struct uaedev_mount_info *mip)
 #if !(defined __PSP2__)
 	// Broken in latest VitaSDK 20240214 (fdopen returns 0), causing crashes with hdf
 	if (uip->hf.fd)
-#ifdef NXDK /* amiga-xbox: no file descriptors on the Xbox, open the image again by name */
-	    uip->hf.fd = fopen (uip->rootdir, uip->readonly ? "rb" : "r+b");
+#ifdef NXDK /* amiga-xbox: share the open image (see hf_share) */
+	    uip->hf.fd = hf_share (uip->hf.fd);
 #else
 	    uip->hf.fd = fdopen ( dup (fileno (uip->hf.fd)), uip->readonly ? "rb" : "r+b");
 #endif

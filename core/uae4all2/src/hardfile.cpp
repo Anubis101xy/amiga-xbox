@@ -68,6 +68,13 @@ static uae_u32 hardfile_beginio (void)
 	hfd = get_hardfile_data (unit);
 	
 	put_byte (tmp1+8, NT_MESSAGE);
+	if (!hfd || !hfd->fd) { /* amiga-xbox: an image that isn't open is an I/O error, not a crash */
+		static int told;
+		if (!told++) plat_log("hd: unit %d has no open image file", unit);
+		put_byte (tmp1+31, (uae_u8)-1); /* IOERR_OPENFAIL */
+		put_long (tmp1+32, 0);
+		return 0;
+	}
 	put_byte (tmp1+31, 0); /* no error yet */
 	tmp2 = get_word (tmp1+28); /* io_Command */
 	/*    put_byte (tmp1 + 30, get_byte (tmp1 + 30) & ~1);*/
