@@ -432,6 +432,15 @@ extern int console_get (char *, int);
 #define console_get(...)
 #endif
 
+#ifdef NXDK /* amiga-xbox: core messages go to amiga-xbox.log */
+#undef write_log
+#ifdef __cplusplus
+extern "C"
+#endif
+void core_log(const char *fmt, ...);
+#define write_log core_log
+#endif
+
 #ifndef O_BINARY
 #define O_BINARY 0
 #endif

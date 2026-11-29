@@ -92,6 +92,10 @@ void sound_default_evtime(void)
 
 
 static int s_oldrate = 0, s_oldbits = 0, s_oldstereo = 0;
+/* amiga-xbox: if the audio device didn't open or stops asking for data,
+ * don't wait for it (that froze the emulator), just keep going silently. */
+static int sound_dead = 0;
+extern "C" void plat_log(const char *fmt, ...);
 static int sound_thread_active = 0, sound_thread_exit = 0;
 static uae_sem_t sound_sem, callback_sem;
 
@@ -189,7 +193,13 @@ static int gp2x_start_sound(int rate, int bits, int stereo)
 	  as.samples = SNDBUFFER_LEN / as.channels / 2;
 #endif
 	as.callback = sound_thread_mixer;
-	SDL_OpenAudio(&as, NULL);
+	if (SDL_OpenAudio(&as, NULL) < 0) { /* amiga-xbox: was unchecked */
+		plat_log("sound: SDL_OpenAudio(%d Hz, %d bit, %d ch) failed: %s - no sound", rate, bits, as.channels, SDL_GetError());
+		sound_dead = 1;
+	} else {
+		plat_log("sound: opened %d Hz, %d bit, %d ch, %d samples, driver %s", rate, bits, as.channels, as.samples,
+		         SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?");
+	}
 	audioOpened = 1;
 
 	s_oldrate = rate; 
@@ -234,8 +244,13 @@ void finish_sound_buffer (void)
 #else
 
 #ifdef SOUND_USE_SEMAPHORES
-	uae_sem_post(&sound_sem);
-	uae_sem_wait(&callback_sem);
+	if (!sound_dead) { /* amiga-xbox: time out instead of waiting forever */
+		uae_sem_post(&sound_sem);
+		if (SDL_SemWaitTimeout(callback_sem, 250) != 0) {
+			plat_log("sound: audio device stopped taking data - carrying on without sound");
+			sound_dead = 1;
+		}
+	}
 #endif
 	wrcnt++;
 	sndbufpt = render_sndbuff = sndbuffer[wrcnt%SOUND_BUFFERS_COUNT];

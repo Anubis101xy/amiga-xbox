@@ -185,6 +185,7 @@ void switch_to_hw_sdl(int first_time)
     (void)first_time;
     plat_video_start();
     graphics_init();
+    plat_log("core set up, starting the Amiga");
 }
 
 void gp2x_init(int argc, char **argv) { (void)argc; (void)argv; }
@@ -220,6 +221,12 @@ void flush_block(void)
             plat_sleep_us((uint32_t)((next_synctime - start) - 1000));
         present();
         frames_shown++;
+        if (frames_shown == 1 || frames_shown == 50 || frames_shown == 500 || frames_shown == 3000) {
+            static uint64_t t0;
+            uint64_t now = plat_time_us();
+            if (frames_shown == 1) t0 = now;
+            plat_log("frame %lu after %lu ms", frames_shown, (unsigned long)((now - t0) / 1000));
+        }
         last_synctime = read_processor_time();
 
         if (last_synctime - next_synctime > time_per_frame - 1000)
@@ -310,6 +317,8 @@ int gui_init(void)
     uae4all_init_sound();
     if (uae4all_init_rom(romfile)) {
         plat_log("Kickstart could not be loaded: %s", romfile);
+    } else {
+        plat_log("Kickstart loaded: %s", romfile);
     }
     sound_default_evtime();
     check_all_prefs();
@@ -412,6 +421,27 @@ static void ingame_menu(void)
     resume_sound();
 }
 
+/* ------------------------------------------------------------ logging */
+
+/* The core's write_log: the first few hundred messages, without line ends,
+ * so the log shows how far start-up got without filling up. */
+extern "C" void core_log(const char *fmt, ...)
+{
+    static int count;
+    if (count > 300) return;
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    size_t n = strlen(buf);
+    while (n && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) buf[--n] = 0;
+    if (!n) return;
+    if (!strncmp(buf, "TRAP: exter_int_helper", 22)) return;   /* every frame */
+    plat_log("core: %s", buf);
+    if (++count == 300) plat_log("core: (no more core messages)");
+}
+
 /* ------------------------------------------------------------ entry */
 
 extern "C" void emu_run(const emu_config *c)
@@ -419,6 +449,7 @@ extern "C" void emu_run(const emu_config *c)
     cfg = *c;
     cur_disk = 0;
     plat_log("emu_run: %s", cfg.name);
+    plat_log("starting the core");
     char arg0[] = "amiga-xbox";
     char *argv[] = {arg0, NULL};
     real_main(1, argv);
