@@ -449,18 +449,64 @@ extern volatile unsigned long amigaxbox_trap_count;
 extern volatile unsigned long amigaxbox_sound_callbacks;
 unsigned m68k_get_pc(void);
 
-/* Logs progress once a second for the first half minute, from its own
- * thread, so a freeze shows whether the Amiga is still running. */
+/* Logs progress once a second for the first minute, then every ten seconds
+ * up to five minutes, from its own thread, so a freeze shows whether the
+ * Amiga is still running. */
 static int watchdog(void *arg)
 {
     (void)arg;
-    for (int s = 1; s <= 30; s++) {
-        SDL_Delay(1000);
-        plat_log("watch %2ds: frames %lu, traps %lu (last %s), cpu pc %08X, sound callbacks %lu",
-                 s, frames_shown, amigaxbox_trap_count, (const char *)amigaxbox_last_trap,
+    for (int t = 0; t < 300;) {
+        int step = t < 60 ? 1 : 10;
+        SDL_Delay(step * 1000);
+        t += step;
+        plat_log("watch %3ds: frames %lu, traps %lu (last %s), cpu pc %08X, sound callbacks %lu",
+                 t, frames_shown, amigaxbox_trap_count, (const char *)amigaxbox_last_trap,
                  m68k_get_pc(), amigaxbox_sound_callbacks);
     }
     return 0;
+}
+
+/* Added to a crash report: what the Amiga was doing. Only reads values that
+ * are already in memory, nothing that could crash again. */
+static void crash_info(void)
+{
+    plat_log("  amiga: frame %lu, trap %lu (last %s), pc %08X sr %04X", frames_shown,
+             amigaxbox_trap_count, (const char *)amigaxbox_last_trap, m68k_get_pc(),
+             (unsigned)_68k_sreg);
+    plat_log("  amiga: d0 %08X d1 %08X d2 %08X a0 %08X a1 %08X a5 %08X a6 %08X a7 %08X",
+             _68k_dreg(0), _68k_dreg(1), _68k_dreg(2), _68k_areg(0), _68k_areg(1),
+             _68k_areg(5), _68k_areg(6), _68k_areg(7));
+}
+
+/* Shown after the emulator crashed: stays up until A or Back is pressed. */
+static void crash_screen(void)
+{
+    static const char *const lines[] = {
+        "Details: end of amiga-xbox.log",
+        "in the Amiga Xbox folder.",
+    };
+    if (!prSDLScreen) return;
+    osd_capture((const uint16_t *)prSDLScreen->pixels, prSDLScreen->w, prSDLScreen->h,
+                prSDLScreen->pitch);
+    osd_draw_menu("The emulator crashed", lines, 2, -1, "A: back to the game list");
+    plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch());
+    plat_pad pads[4];
+    for (int held = 1;;) {      /* wait for the buttons to be let go first */
+        plat_read_pads(pads);
+        int down = 0;
+        for (int i = 0; i < 4; i++) down |= pads[i].buttons & (PAD_A | PAD_BACK);
+        if (!down) held = 0;
+        else if (!held) break;
+        plat_sleep_us(20000);
+    }
+}
+
+static void run_core(void *arg)
+{
+    (void)arg;
+    char arg0[] = "amiga-xbox";
+    char *argv[] = {arg0, NULL};
+    real_main(1, argv);
 }
 
 /* ------------------------------------------------------------ entry */
@@ -472,9 +518,10 @@ extern "C" void emu_run(const emu_config *c)
     plat_log("emu_run: %s", cfg.name);
     plat_log("starting the core");
     SDL_CreateThread(watchdog, "watchdog", NULL);
-    char arg0[] = "amiga-xbox";
-    char *argv[] = {arg0, NULL};
-    real_main(1, argv);
+    if (plat_guarded("emulator", run_core, NULL, crash_info) != 0) {
+        crash_screen();
+        plat_back_to_menu();
+    }
     plat_log("emu_run: core returned after %lu frames", frames_shown);
 }
 

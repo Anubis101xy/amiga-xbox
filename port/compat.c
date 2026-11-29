@@ -2,6 +2,7 @@
  * Files go through the C library (pdclib) or the Xbox's Win32-style API. */
 #include "compat.h"
 #include <windows.h>
+#include <timezoneapi.h>
 #include <ctype.h>
 #include <stdarg.h>
 #include <time.h>
@@ -70,6 +71,31 @@ int gettimeofday(struct timeval *tv, void *tz)
     tv->tv_sec = (long)(us / 1000000u);
     tv->tv_usec = (long)(us % 1000000u);
     return 0;
+}
+
+/* local time from the Xbox clock (UTC) and the dashboard's time zone */
+#undef localtime
+struct tm *amigaxbox_localtime(const time_t *t)
+{
+    static struct tm out;
+    TIME_ZONE_INFORMATION tz;
+    DWORD id = GetTimeZoneInformation(&tz);
+    long bias = 0;                        /* minutes: UTC = local time + bias */
+    if (id != TIME_ZONE_ID_INVALID) {
+        bias = tz.Bias;
+        if (id == TIME_ZONE_ID_DAYLIGHT) bias += tz.DaylightBias;
+        else if (id == TIME_ZONE_ID_STANDARD) bias += tz.StandardBias;
+    }
+    time_t local = *t - (time_t)bias * 60;
+    struct tm *g = gmtime(&local);
+    if (g) {
+        out = *g;
+    } else {
+        memset(&out, 0, sizeof out);     /* 1 January 2000 rather than nothing */
+        out.tm_year = 100;
+        out.tm_mday = 1;
+    }
+    return &out;
 }
 
 /* ------------------------------------------------------------ file descriptors */

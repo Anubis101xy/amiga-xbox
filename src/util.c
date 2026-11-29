@@ -67,6 +67,60 @@ void trim(char *s)
         s[--n] = 0;
 }
 
+#ifdef NXDK
+/* On the Xbox, written lines sit in the disk cache until something forces
+ * them out, and they are lost when the console locks up and is switched off.
+ * So every line goes straight to the file and is flushed to the disk. */
+#include <windows.h>
+#include <xboxkrnl/xboxkrnl.h>
+
+static HANDLE log_h = INVALID_HANDLE_VALUE;
+static CRITICAL_SECTION log_cs;
+
+void log_open(const char *path)
+{
+    InitializeCriticalSection(&log_cs);
+    /* Add to the end of the log, so a crash report from the last run is still
+     * there after the game list starts again; start afresh once it gets big. */
+    log_h = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
+                        FILE_ATTRIBUTE_NORMAL, NULL);
+    if (log_h == INVALID_HANDLE_VALUE) return;
+    DWORD size = GetFileSize(log_h, NULL);
+    if (size == INVALID_FILE_SIZE || size > 256 * 1024) {
+        SetFilePointer(log_h, 0, NULL, FILE_BEGIN);
+        SetEndOfFile(log_h);
+    } else {
+        SetFilePointer(log_h, 0, NULL, FILE_END);
+        if (size) {
+            DWORD done;
+            WriteFile(log_h, "\r\n", 2, &done, NULL);
+        }
+    }
+}
+
+void log_vprintf(const char *fmt, va_list ap)
+{
+    if (log_h == INVALID_HANDLE_VALUE) return;
+    char buf[512];
+    int n = vsnprintf(buf, sizeof buf - 2, fmt, ap);
+    if (n < 0) return;
+    if (n > (int)sizeof buf - 3) n = sizeof buf - 3;
+    buf[n++] = '\r';
+    buf[n++] = '\n';
+    EnterCriticalSection(&log_cs);
+    DWORD done;
+    WriteFile(log_h, buf, (DWORD)n, &done, NULL);
+    IO_STATUS_BLOCK io;
+    NtFlushBuffersFile(log_h, &io);
+    LeaveCriticalSection(&log_cs);
+}
+
+void log_close(void)
+{
+    if (log_h != INVALID_HANDLE_VALUE) CloseHandle(log_h);
+    log_h = INVALID_HANDLE_VALUE;
+}
+#else
 static FILE *log_file;
 
 void log_open(const char *path)
@@ -82,16 +136,17 @@ void log_vprintf(const char *fmt, va_list ap)
     fflush(log_file);
 }
 
+void log_close(void)
+{
+    if (log_file) fclose(log_file);
+    log_file = NULL;
+}
+#endif
+
 void log_printf(const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
     log_vprintf(fmt, ap);
     va_end(ap);
-}
-
-void log_close(void)
-{
-    if (log_file) fclose(log_file);
-    log_file = NULL;
 }

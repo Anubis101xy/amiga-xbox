@@ -103,9 +103,8 @@ static uae_sem_t sound_sem, callback_sem;
 static int cnt = 0;
 
 volatile unsigned long amigaxbox_sound_callbacks = 0; /* amiga-xbox: watchdog */
-static void sound_thread_mixer(void *ud, Uint8 *stream, int len)
+static void sound_thread_mixer_body(void *ud, Uint8 *stream, int len)
 {
-	amigaxbox_sound_callbacks++;
 	if (sound_thread_exit) return;
 	int sem_val;
 	sound_thread_active = 1;
@@ -135,6 +134,29 @@ static void sound_thread_mixer(void *ud, Uint8 *stream, int len)
 	else
 	  	memcpy(stream, sndbuffer[cnt%SOUND_BUFFERS_COUNT], MIN(SNDBUFFER_LEN, len));
 #endif
+}
+
+/* amiga-xbox: the sound thread runs under the crash catcher too; after a
+ * crash in it the Amiga carries on without sound. */
+#include "plat.h"
+struct mixer_args { void *ud; Uint8 *stream; int len; };
+static void mixer_guarded(void *p)
+{
+	struct mixer_args *a = (struct mixer_args *)p;
+	sound_thread_mixer_body(a->ud, a->stream, a->len);
+}
+static void sound_thread_mixer(void *ud, Uint8 *stream, int len)
+{
+	amigaxbox_sound_callbacks++;
+	if (sound_dead || sound_thread_exit) {
+		memset(stream, 0, len);
+		return;
+	}
+	struct mixer_args a = { ud, stream, len };
+	if (plat_guarded("sound", mixer_guarded, &a, NULL) != 0) {
+		sound_dead = 1;
+		memset(stream, 0, len);
+	}
 }
 
 static int gp2x_start_sound(int rate, int bits, int stereo)

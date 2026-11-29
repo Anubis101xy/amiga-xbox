@@ -275,6 +275,13 @@ static int trace_traps = 1;
 volatile const char *amigaxbox_last_trap = "";
 volatile unsigned long amigaxbox_trap_count = 0;
 
+/* amiga-xbox: start-up trace of every trap (named or not) except the
+ * once-a-frame exter_int_helper, with the registers going in and coming out,
+ * so the log shows exactly which emulator function was running last. */
+extern "C" void plat_log(const char *fmt, ...);
+static int amigaxbox_trace_left = 250;
+static unsigned long amigaxbox_exter_calls;
+
 void REGPARAM2 call_calltrap(int func)
 {
     uae_u32 retval = 0;
@@ -282,9 +289,18 @@ void REGPARAM2 call_calltrap(int func)
     amigaxbox_trap_count++;
     int has_retval = (trapmode[func] & TRAPFLAG_NO_RETVAL) == 0;
     int implicit_rts = (trapmode[func] & TRAPFLAG_DORET) != 0;
+    int traced = 0;
 
-    if (*trapstr[func] != 0 && trace_traps)
-	write_log ("TRAP: %s\n", trapstr[func]);
+    if (func >= 0 && func < MAX_TRAPS && trapstr[func] && !strcmp(trapstr[func], "exter_int_helper"))
+	amigaxbox_exter_calls++;
+    else if (amigaxbox_trace_left > 0) {
+	amigaxbox_trace_left--;
+	traced = 1;
+	plat_log("trap %lu: #%d %s  pc %08X d0 %08X d1 %08X a0 %08X a1 %08X a6 %08X a7 %08X (exter %lu)",
+		 amigaxbox_trap_count, func, (func >= 0 && func < MAX_TRAPS && trapstr[func] && *trapstr[func]) ? trapstr[func] : "(no name)",
+		 m68k_get_pc(), _68k_dreg(0), _68k_dreg(1), _68k_areg(0), _68k_areg(1), _68k_areg(6), _68k_areg(7),
+		 amigaxbox_exter_calls);
+    }
 
     /* For monitoring only? */
     if (traps[func] == NULL) {
@@ -300,6 +316,8 @@ void REGPARAM2 call_calltrap(int func)
 	retval = (*traps[func])();
     } else
 	write_log ("illegal emulator trap\n");
+    if (traced)
+	plat_log("trap %lu: done, d0 %08X", amigaxbox_trap_count, has_retval ? retval : _68k_dreg(0));
     
     if (has_retval)
 	_68k_dreg(0) = retval;

@@ -953,6 +953,7 @@ uae_u32 REGPARAM2 clock_bget (uaecptr addr)
    struct tm *ct;
 
    ct = localtime (&t);
+   if (!ct) return 0; /* amiga-xbox: never trust localtime() */
 
    switch (addr & 0x3f) {
       case 0x03: return ct->tm_sec % 10;

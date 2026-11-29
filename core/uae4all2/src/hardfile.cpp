@@ -8,6 +8,7 @@
 
 #include "sysconfig.h"
 #include "sysdeps.h"
+extern "C" void plat_log(const char *fmt, ...); /* amiga-xbox */
 
 #include "config.h"
 #include "options.h"
@@ -87,6 +88,13 @@ static uae_u32 hardfile_beginio (void)
 				goto bad_command;
 			
 			put_long (tmp1 + 32, tmp2); /* set io_Actual */
+			{ /* amiga-xbox: start-up trace of hard disk reads */
+				static int left = 60;
+				if (left > 0) {
+					left--;
+					plat_log("hd read: unit %d offset %u length %u to %08X", unit, (unsigned)offset, (unsigned)tmp2, (unsigned)dataptr);
+				}
+			}
 			fseek (hfd->fd, offset, SEEK_SET);
 			while (tmp2) {
 				int i;

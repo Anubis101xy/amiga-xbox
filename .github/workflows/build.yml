@@ -39,7 +39,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AmigaXbox-${{ github.sha }}
-          path: AmigaXbox.zip
+          path: |
+            AmigaXbox.zip
+            main.map
 
       # Every push to main replaces the files on the "latest" release, so the
       # newest build is always at Releases -> latest.
@@ -53,4 +55,4 @@ jobs:
           gh release view latest >/dev/null 2>&1 || \
             gh release create latest --prerelease --title "Latest test build" \
               --notes "Built automatically from the newest commit on main."
-          gh release upload latest AmigaXbox.zip --clobber
+          gh release upload latest AmigaXbox.zip main.map --clobber

@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef NXDK
 #include "posix/sys/types.h"
@@ -23,6 +24,11 @@ extern "C" {
 #endif
 
 /* time */
+/* nxdk's localtime() is an empty stub that returns NULL (the Amiga's
+ * battery clock read through it, and crashed the Xbox at every hard disk
+ * boot); this one uses the time zone set in the Xbox dashboard. */
+struct tm *amigaxbox_localtime(const time_t *t);
+#define localtime amigaxbox_localtime
 uint64_t plat_time_us(void);
 void plat_sleep_us(uint32_t us);
 static inline int usleep(unsigned int us) { plat_sleep_us(us); return 0; }

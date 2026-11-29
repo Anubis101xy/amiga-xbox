@@ -114,3 +114,11 @@ void plat_log(const char *fmt, ...)
     fputc('\n', stderr);
     va_end(ap);
 }
+
+/* No crash catcher on the PC: a crash there goes to the debugger. */
+int plat_guarded(const char *where, plat_fn fn, void *arg, void (*crash_info)(void))
+{
+    (void)where; (void)crash_info;
+    fn(arg);
+    return 0;
+}

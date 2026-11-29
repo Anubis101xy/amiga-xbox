@@ -33,6 +33,8 @@ CORE_DEFINES = -DGP2X -DPANDORA -DUSE_AUTOCONFIG -DUSE_ZFILE -DUSE_FAME_CORE -DU
 CFLAGS += -O2 -I$(CURDIR)/port
 # the emulator needs more than the default 64 KB of stack
 LDFLAGS += -stack:1048576
+# symbol map, to turn crash addresses in the log back into function names
+LDFLAGS += -lldmap:$(CURDIR)/main.map
 
 include $(NXDK_DIR)/Makefile
 

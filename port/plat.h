@@ -40,6 +40,12 @@ void plat_back_to_menu(void);
 
 void plat_log(const char *fmt, ...);
 
+/* Runs fn(arg). If it crashes (bad memory access and so on), the crash is
+ * written to the log, crash_info() is called to add the emulator's state,
+ * and -1 is returned instead of the whole Xbox locking up. */
+typedef void (*plat_fn)(void *arg);
+int plat_guarded(const char *where, plat_fn fn, void *arg, void (*crash_info)(void));
+
 #ifdef __cplusplus
 }
 #endif

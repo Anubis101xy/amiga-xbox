@@ -4,6 +4,8 @@
 #include <hal/video.h>
 #include <hal/xbox.h>
 #include <windows.h>
+#include <excpt.h>
+#include <xboxkrnl/xboxkrnl.h>
 #include <SDL.h>
 #include <stdarg.h>
 #include <string.h>
@@ -161,4 +163,62 @@ void plat_log(const char *fmt, ...)
     va_start(ap, fmt);
     log_vprintf(fmt, ap);
     va_end(ap);
+}
+
+/* ------------------------------------------------------------ crash catcher */
+
+static void log_crash(EXCEPTION_POINTERS *ep, const char *where)
+{
+    EXCEPTION_RECORD *r = ep->ExceptionRecord;
+    CONTEXT *c = ep->ContextRecord;
+    log_printf("CRASH in %s: exception %08lX at %08lX, info %08lX %08lX", where,
+               (unsigned long)r->ExceptionCode, (unsigned long)r->ExceptionAddress,
+               r->NumberParameters > 0 ? (unsigned long)r->ExceptionInformation[0] : 0ul,
+               r->NumberParameters > 1 ? (unsigned long)r->ExceptionInformation[1] : 0ul);
+    log_printf("  eax %08lX ebx %08lX ecx %08lX edx %08lX esi %08lX edi %08lX",
+               c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi);
+    log_printf("  eip %08lX esp %08lX ebp %08lX eflags %08lX", c->Eip, c->Esp, c->Ebp, c->EFlags);
+
+    PKTHREAD t = KeGetCurrentThread();
+    DWORD lo = (DWORD)t->StackLimit, hi = (DWORD)t->StackBase;
+    log_printf("  stack %08lX-%08lX", lo, hi);
+    /* raw stack words, to find return addresses */
+    DWORD sp = c->Esp & ~3u;
+    for (int row = 0; row < 8 && sp >= lo && sp + 32 <= hi; row++, sp += 32) {
+        const DWORD *w = (const DWORD *)sp;
+        log_printf("  %08lX: %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX",
+                   sp, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+    }
+    /* frame pointer chain */
+    DWORD bp = c->Ebp;
+    for (int i = 0; i < 16 && bp >= lo && bp + 8 <= hi && !(bp & 3); i++) {
+        const DWORD *f = (const DWORD *)bp;
+        log_printf("  frame %2d: ebp %08lX return %08lX", i, bp, f[1]);
+        if (f[0] <= bp) break;
+        bp = f[0];
+    }
+}
+
+static LONG crash_filter(EXCEPTION_POINTERS *ep, const char *where, void (*crash_info)(void))
+{
+    static volatile LONG busy;
+    if (InterlockedExchange(&busy, 1) == 0) {   /* one report at a time */
+        log_crash(ep, where);
+        if (crash_info) crash_info();
+        busy = 0;
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+/* separate function, so the faulting code is always a call from the __try */
+static __attribute__((noinline)) void guarded_body(plat_fn fn, void *arg) { fn(arg); }
+
+int plat_guarded(const char *where, plat_fn fn, void *arg, void (*crash_info)(void))
+{
+    __try {
+        guarded_body(fn, arg);
+    } __except (crash_filter(GetExceptionInformation(), where, crash_info)) {
+        return -1;
+    }
+    return 0;
 }
