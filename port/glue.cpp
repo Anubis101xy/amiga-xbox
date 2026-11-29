@@ -1,0 +1,428 @@
+/* The front-end functions and settings the UAE4All2 core expects, written for
+ * Amiga Xbox. Replaces the core's original sdlgfx.cpp, gui.cpp, od-joy.cpp,
+ * gp2x.cpp and menu_config.cpp. */
+#include "sysconfig.h"
+#include "sysdeps.h"
+#include "config.h"
+#include "uae.h"
+#include "options.h"
+#include "memory-uae.h"
+#include "custom.h"
+#include "xwin.h"
+#include "drawing.h"
+#include "events.h"
+#include "disk.h"
+#include "autoconf.h"
+#include "sound.h"
+#include "gui.h"
+#include "keybuf.h"
+#include "keyboard.h"
+#include "joystick.h"
+#include "blitter.h"
+#include "zfile.h"
+#include "savestate.h"
+#include "m68k/m68k_intrf.h"
+#include "menu.h"          /* M68000, M68020 */
+#include "SDL.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <stdarg.h>
+
+#include "emu.h"
+#include "plat.h"
+#include "osd.h"
+
+extern void real_main(int argc, char **argv);
+
+/* ------------------------------------------------------------ settings */
+
+static emu_config cfg;
+static int cur_disk;                 /* which of cfg.disks is in DF0: */
+
+char launchDir[300] = "D:";
+char uae4all_image_file0[256], uae4all_image_file1[256], uae4all_image_file2[256], uae4all_image_file3[256];
+char uae4all_hard_dir[256];
+
+int mainMenu_CPU_speed = 0;
+int mainMenu_autosave = 0;
+int mainMenu_displayHires = 0;
+int mainMenu_displayedLines = 240;
+int mainMenu_drives = 1;
+int mainMenu_floppyspeed = 100;
+int mainMenu_mouseEmulation = 1;
+int mainMenu_ntsc = 0;
+int mainMenu_showStatus = 0;
+int mainMenu_soundStereo = 1;
+int mainMenu_soundStereoSep = 2;
+int mainMenu_spriteCollisions = 0;
+int visibleAreaWidth = 320;
+
+int prefs_gfx_framerate = 0, changed_gfx_framerate = 0;
+int drawfinished = 0;
+int fcounter = 0;
+int mouseMoving = 0;
+SDL_Surface *prSDLScreen = NULL;
+SDL_Surface *current_screenshot = NULL;
+char *gfx_mem = NULL;
+unsigned gfx_rowbytes = 0;
+
+static int mounted_units;
+
+void reset_hdConf(void)
+{
+    for (int i = 0; i < mounted_units; i++)
+        kill_filesys_unit(currprefs.mountinfo, 0);
+    mounted_units = 0;
+    for (int i = 0; i < cfg.nhard; i++) {
+        static char path[4][EMU_PATH];
+        strcpy(path[i], cfg.hard[i]);
+        FILE *f = fopen(path[i], "rb");
+        long size = 0;
+        if (f) { fseek(f, 0, SEEK_END); size = ftell(f); fclose(f); }
+        /* Same geometry rule as the core's own config code: the image is
+         * addressed as 32 sectors x surfaces x cylinders, 2 reserved blocks. */
+        unsigned long usize = (unsigned long)size;
+        int surfaces = usize >= 2147483648UL ? 4 : usize >= 1073741824UL ? 2 : 1;
+        char *err = add_filesys_unit(currprefs.mountinfo, NULL, path[i], 0, 32, surfaces, 2, 512);
+        plat_log("hd%d: %s, %ld bytes, %d surfaces%s%s", i, path[i], size, surfaces, err ? " - " : "", err ? err : "");
+        if (!err) mounted_units++;
+    }
+}
+
+static void set_floppies(void)
+{
+    char *slot[4] = {uae4all_image_file0, uae4all_image_file1, uae4all_image_file2, uae4all_image_file3};
+    for (int i = 0; i < 4; i++) slot[i][0] = 0;
+    /* A multi-disk game gets a second drive with its next disk in it:
+     * many games read disk 2 from DF1: without asking. */
+    mainMenu_drives = cfg.ndisks > 1 ? 2 : 1;
+    if (cfg.ndisks > 0) strcpy(uae4all_image_file0, cfg.disks[cur_disk]);
+    if (cfg.ndisks > 1) strcpy(uae4all_image_file1, cfg.disks[(cur_disk + 1) % cfg.ndisks]);
+    for (int i = 0; i < 4; i++) strcpy(prefs_df[i], slot[i]);
+}
+
+/* Called by the core during start-up, after its own defaults. */
+void SetDefaultMenuSettings(int general)
+{
+    (void)general;
+    if (cfg.machine == MACHINE_A1200) {
+        changed_prefs.cpu_level = M68020;
+        changed_prefs.chipset_mask = CSMASK_ECS_AGNUS | CSMASK_ECS_DENISE | CSMASK_AGA;
+        prefs_chipmem_size = 0x200000;          /* 2 MB chip */
+        prefs_bogomem_size = 0;
+    } else {
+        changed_prefs.cpu_level = M68000;
+        changed_prefs.chipset_mask = CSMASK_ECS_AGNUS;
+        prefs_chipmem_size = 0x80000;           /* 512K chip */
+        prefs_bogomem_size = 0x80000;           /* + 512K slow, like a trapdoor expansion */
+    }
+    int fast = cfg.fast_mb;
+    changed_prefs.fastmem_size = fast >= 8 ? 0x800000 : fast >= 4 ? 0x400000 : fast >= 2 ? 0x200000 : fast >= 1 ? 0x100000 : 0;
+    changed_prefs.immediate_blits = false;
+    blitter_in_partial_mode = 0;
+
+    mainMenu_CPU_speed = cfg.cpu_speed;
+    mainMenu_ntsc = cfg.ntsc;
+    mainMenu_displayHires = cfg.hires;
+    visibleAreaWidth = cfg.hires ? 640 : 320;
+    mainMenu_displayedLines = 240;
+
+    produce_sound = changed_produce_sound = cfg.no_sound ? 0 : 2;
+    strcpy(romfile, cfg.kickstart);
+    extfile[0] = 0;
+    set_floppies();
+    reset_hdConf();
+
+    plat_log("machine: %s, kickstart %s, chip %uK, slow %uK, fast %uK, cpu speed x%d, %s, %s",
+             cfg.machine == MACHINE_A1200 ? "A1200 (68020, AGA)" : "A500 (68000, ECS)", romfile,
+             prefs_chipmem_size / 1024, prefs_bogomem_size / 1024, (unsigned)changed_prefs.fastmem_size / 1024,
+             1 << cfg.cpu_speed, cfg.ntsc ? "NTSC" : "PAL", cfg.hires ? "hires" : "lores");
+    for (int i = 0; i < cfg.ndisks; i++) plat_log("disk %d: %s", i + 1, cfg.disks[i]);
+}
+
+void loadconfig(int general) { (void)general; }
+
+/* ------------------------------------------------------------ graphics */
+
+int graphics_init(void);
+
+/* The core's original menu made the screen surface before the emulator
+ * started, and later start-up steps expect it, so make it here. */
+int graphics_setup(void) { return graphics_init(); }
+
+int graphics_init(void)
+{
+    if (prSDLScreen) SDL_FreeSurface(prSDLScreen);
+    prSDLScreen = SDL_CreateRGBSurfaceWithFormat(0, visibleAreaWidth, mainMenu_displayedLines, 16,
+                                                 SDL_PIXELFORMAT_RGB565);
+    if (!prSDLScreen) {
+        plat_log("graphics_init: %s", SDL_GetError());
+        return 0;
+    }
+    memset(prSDLScreen->pixels, 0, prSDLScreen->h * prSDLScreen->pitch);
+    InitDisplayArea(320);
+    gfx_mem = (char *)prSDLScreen->pixels;
+    gfx_rowbytes = prSDLScreen->pitch;
+
+    alloc_colors64k(5, 6, 5, 11, 5, 0);           /* RGB565 */
+    for (int i = 0; i < 4096; i++) xcolors[i] = xcolors[i] * 0x00010001;
+
+    check_all_prefs();
+    buttonstate[0] = buttonstate[1] = buttonstate[2] = 0;
+    return 1;
+}
+
+void graphics_leave(void)
+{
+    if (prSDLScreen) SDL_FreeSurface(prSDLScreen);
+    prSDLScreen = NULL;
+}
+
+void switch_to_hw_sdl(int first_time)
+{
+    (void)first_time;
+    plat_video_start();
+    graphics_init();
+}
+
+void gp2x_init(int argc, char **argv) { (void)argc; (void)argv; }
+
+int lockscr(void) { return 1; }
+void unlockscr(void) {}
+
+static void present(void)
+{
+    plat_present((const uint16_t *)prSDLScreen->pixels, prSDLScreen->w, prSDLScreen->h, prSDLScreen->pitch);
+}
+
+void black_screen_now(void)
+{
+    if (!prSDLScreen) return;
+    memset(prSDLScreen->pixels, 0, prSDLScreen->h * prSDLScreen->pitch);
+    present();
+}
+
+static unsigned long next_synctime;
+static bool timing_reset = true;
+static unsigned long frames_shown;
+
+/* Called by the core when a frame has been drawn: wait for its time slot,
+ * then show it. Same pacing as the core's original SDL code. */
+void flush_block(void)
+{
+    if (drawfinished) {
+        drawfinished = 0;
+        unsigned long start = read_processor_time();
+        if (timing_reset) { next_synctime = start; timing_reset = false; }
+        if (start < next_synctime && next_synctime - start > time_per_frame - 1000)
+            plat_sleep_us((uint32_t)((next_synctime - start) - 1000));
+        present();
+        frames_shown++;
+        last_synctime = read_processor_time();
+
+        if (last_synctime - next_synctime > time_per_frame - 1000)
+            adjust_idletime(0);
+        else
+            adjust_idletime(next_synctime - start);
+
+        if (last_synctime - next_synctime > time_per_frame - 5000)
+            next_synctime = last_synctime + time_per_frame * (1 + prefs_gfx_framerate);
+        else
+            next_synctime = next_synctime + time_per_frame * (1 + prefs_gfx_framerate);
+    }
+    init_row_map();
+}
+
+int save_thumb(int code, char *path) { (void)code; (void)path; return 0; }
+
+/* ------------------------------------------------------------ input */
+
+static plat_pad pads[4];
+static int npads;
+static uint32_t prev_buttons;
+
+int needmousehack(void) { return 1; }
+void init_joystick(void) {}
+void close_joystick(void) {}
+
+void read_joystick(int nr, unsigned int *dir, int *button)
+{
+    /* nr 0 is the Amiga joystick port (port 2 on the case), nr 1 the mouse port */
+    *dir = 0;
+    *button = 0;
+    const plat_pad *p = nr == 0 ? &pads[0] : &pads[1];
+    if (!p->connected) return;
+    const int dead = 12000;
+    int left = (p->buttons & PAD_LEFT) || p->lx < -dead;
+    int right = (p->buttons & PAD_RIGHT) || p->lx > dead;
+    int top = (p->buttons & PAD_UP) || p->ly < -dead;
+    int bot = (p->buttons & PAD_DOWN) || p->ly > dead;
+    if (left && right) left = right = 0;
+    if (top && bot) top = bot = 0;
+    if (left) top = !top;
+    if (right) bot = !bot;
+    *dir = bot | (right << 1) | (top << 8) | (left << 9);
+    if (p->buttons & PAD_A) *button |= 1;
+    if (p->buttons & PAD_B) *button |= 2;
+}
+
+static void key_edge(uint32_t now, uint32_t before, uint32_t mask, int amiga_key)
+{
+    if ((now & mask) && !(before & mask)) record_key(amiga_key << 1);
+    if (!(now & mask) && (before & mask)) record_key((amiga_key << 1) | 1);
+}
+
+static void ingame_menu(void);
+
+/* Called by the core once per frame. */
+void handle_events(void)
+{
+    npads = plat_read_pads(pads);
+    uint32_t b = pads[0].connected ? pads[0].buttons : 0;
+
+    /* mouse on the right stick, buttons on the triggers */
+    const int dead = 6000;
+    int rx = pads[0].rx, ry = pads[0].ry;
+    if (rx > dead || rx < -dead) lastmx += (rx - (rx > 0 ? dead : -dead)) / 192;
+    if (ry > dead || ry < -dead) lastmy += (ry - (ry > 0 ? dead : -dead)) / 192;
+    buttonstate[0] = pads[0].rt > 12000 || (b & PAD_RSTICK);
+    buttonstate[2] = pads[0].lt > 12000;
+
+    key_edge(b, prev_buttons, PAD_X, AK_SPC);
+    key_edge(b, prev_buttons, PAD_Y, AK_RET);
+    key_edge(b, prev_buttons, PAD_BACK, AK_ESC);
+    key_edge(b, prev_buttons, PAD_BLACK, AK_F1);
+    key_edge(b, prev_buttons, PAD_WHITE, AK_F2);
+
+    bool open_menu = (b & PAD_START) && !(prev_buttons & PAD_START);
+    prev_buttons = b;
+    if (open_menu) ingame_menu();
+}
+
+void gui_purge_events(void) { npads = plat_read_pads(pads); prev_buttons = pads[0].buttons; }
+
+/* ------------------------------------------------------------ gui hooks */
+
+int gui_init(void)
+{
+    uae4all_init_sound();
+    if (uae4all_init_rom(romfile)) {
+        plat_log("Kickstart could not be loaded: %s", romfile);
+    }
+    sound_default_evtime();
+    check_all_prefs();
+    return 0;
+}
+
+int gui_update(void)
+{
+    extern char *screenshot_filename;
+    strcpy(changed_df[0], uae4all_image_file0);
+    strcpy(changed_df[1], uae4all_image_file1);
+    strcpy(changed_df[2], uae4all_image_file2);
+    strcpy(changed_df[3], uae4all_image_file3);
+    make_savestate_filenames(savestate_filename, screenshot_filename);
+    for (int i = 0; i < 4; i++) real_changed_df[i] = 1;
+    return 0;
+}
+
+/* Save states go next to the game: Lemmings.adf -> Lemmings.asf */
+void make_savestate_filenames(char *save, char *thumb)
+{
+    const char *base = uae4all_image_file0[0] ? uae4all_image_file0 : cfg.nhard ? cfg.hard[0] : "";
+    save[0] = 0;
+    if (thumb) thumb[0] = 0;
+    if (!base[0]) return;
+    strcpy(save, base);
+    char *dot = strrchr(save, '.');
+    if (dot && !strchr(dot, '\\') && !strchr(dot, '/')) *dot = 0;
+    if (thumb) { strcpy(thumb, save); strcat(thumb, ".png"); }
+    strcat(save, ".asf");
+}
+
+void gui_set_message(const char *msg, int t) { (void)t; plat_log("message: %s", msg); }
+void gui_show_window_bar(int per, int max, int case_title) { (void)per; (void)max; (void)case_title; }
+
+/* ------------------------------------------------------------ in-game menu */
+
+static void insert_disk(int k)
+{
+    cur_disk = k % cfg.ndisks;
+    set_floppies();
+    for (int i = 0; i < mainMenu_drives; i++) {
+        const char *img = i == 0 ? uae4all_image_file0 : uae4all_image_file1;
+        if (strcmp(changed_df[i], img)) {
+            strcpy(changed_df[i], img);
+            real_changed_df[i] = 1;
+        }
+    }
+    plat_log("disk change: DF0 = %s", uae4all_image_file0);
+}
+
+static void ingame_menu(void)
+{
+    enum { M_RESUME, M_DISK, M_RESET, M_QUIT, M_COUNT };
+    int sel = 0;
+    pause_sound();
+    osd_capture((const uint16_t *)prSDLScreen->pixels, prSDLScreen->w, prSDLScreen->h, prSDLScreen->pitch);
+
+    uint32_t prev = pads[0].buttons, held_since = 0;
+    for (;;) {
+        char disk_line[64];
+        if (cfg.ndisks > 1) {
+            int next = (cur_disk + 1) % cfg.ndisks;
+            snprintf(disk_line, sizeof disk_line, "Insert disk %d of %d", next + 1, cfg.ndisks);
+        } else {
+            snprintf(disk_line, sizeof disk_line, cfg.ndisks ? "Only one disk" : "No floppy disk");
+        }
+        const char *items[M_COUNT] = {"Back to the game", disk_line, "Reset the Amiga", "Quit to the game list"};
+        osd_draw_menu(cfg.name, items, M_COUNT, sel, "A choose   B back");
+        plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch());
+
+        plat_sleep_us(16000);
+        plat_read_pads(pads);
+        uint32_t b = pads[0].buttons;
+        int ly = pads[0].ly;
+        if (ly < -16000) b |= PAD_UP;
+        if (ly > 16000) b |= PAD_DOWN;
+        uint32_t pressed = b & ~prev;
+        uint64_t now = plat_time_us();
+        if (b & (PAD_UP | PAD_DOWN)) {               /* key repeat while held */
+            if (!(prev & (PAD_UP | PAD_DOWN))) held_since = (uint32_t)(now / 1000);
+            else if ((uint32_t)(now / 1000) - held_since > 350) { pressed |= b & (PAD_UP | PAD_DOWN); held_since += 90; }
+        }
+        prev = b;
+        if (pressed & PAD_UP)   sel = (sel + M_COUNT - 1) % M_COUNT;
+        if (pressed & PAD_DOWN) sel = (sel + 1) % M_COUNT;
+        if (pressed & (PAD_B | PAD_START)) break;
+        if (pressed & PAD_A) {
+            if (sel == M_RESUME) break;
+            if (sel == M_DISK && cfg.ndisks > 1) { insert_disk(cur_disk + 1); break; }
+            if (sel == M_RESET) { uae_reset(); break; }
+            if (sel == M_QUIT) { plat_log("quit"); plat_video_stop(); plat_back_to_menu(); }
+        }
+    }
+    /* wait for buttons to be let go so they don't reach the game */
+    while (plat_read_pads(pads) && (pads[0].buttons & (PAD_A | PAD_B | PAD_START))) plat_sleep_us(10000);
+    prev_buttons = pads[0].buttons;
+    notice_screen_contents_lost();
+    timing_reset = true;
+    resume_sound();
+}
+
+/* ------------------------------------------------------------ entry */
+
+extern "C" void emu_run(const emu_config *c)
+{
+    cfg = *c;
+    cur_disk = 0;
+    plat_log("emu_run: %s", cfg.name);
+    char arg0[] = "amiga-xbox";
+    char *argv[] = {arg0, NULL};
+    real_main(1, argv);
+    plat_log("emu_run: core returned after %lu frames", frames_shown);
+}
+
+extern "C" unsigned long emu_frames_shown(void) { return frames_shown; }

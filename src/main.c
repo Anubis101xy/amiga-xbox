@@ -13,9 +13,10 @@
 
 #include "gfx.h"
 #include "library.h"
+#include "launch.h"
 
 #define APP_NAME    "Amiga Xbox"
-#define APP_VERSION "0.1.1 test"
+#define APP_VERSION "0.2 test"
 
 #define SETTINGS_PATH "D:\\amiga-xbox.ini"
 #define LOG_PATH      "D:\\amiga-xbox.log"
@@ -23,13 +24,13 @@
 /* Layout. TVs hide some of the edge, so keep clear of the outer ~16 px. */
 #define BAR_Y      16
 #define LIST_X0    32
-#define LIST_X1    404
+#define LIST_X1    396
 #define LIST_Y0    48
 #define LIST_Y1    428
 #define ROW_H      18
 #define LIST_ROWS  ((LIST_Y1 - 4 - (LIST_Y0 + 20) - 4) / ROW_H)
-#define SIDE_X0    416
-#define SIDE_X1    608
+#define SIDE_X0    408
+#define SIDE_X1    596
 
 /* ------------------------------------------------------------ input */
 
@@ -124,6 +125,15 @@ static int pad_ports(char *out, size_t n)
 
 static int sel, top;
 static bool show_request;
+static char req_lines[4][48];
+
+static void request(const char *a, const char *b, const char *c)
+{
+    str_copy(req_lines[0], sizeof req_lines[0], a ? a : "");
+    str_copy(req_lines[1], sizeof req_lines[1], b ? b : "");
+    str_copy(req_lines[2], sizeof req_lines[2], c ? c : "");
+    show_request = true;
+}
 static char video_info[32];
 static char drives_found[16];
 
@@ -206,11 +216,17 @@ static void draw_side(void)
         const game_t *g = &games[sel];
         int n = wrap_text(x, y, cols, 4, g->name, COL_ORANGE);
         y += n * 18 + 8;
-        char sz[24], line[64];
+        char sz[24], line[64], runs[48], problem[48];
+        emu_config c;
         format_size(sz, sizeof sz, g->size);
-        snprintf(line, sizeof line, "%s", game_type_name(g->type));
+        if (g->ndisks > 1) snprintf(line, sizeof line, "%d floppy disks", g->ndisks);
+        else               snprintf(line, sizeof line, "%s", game_type_name(g->type));
         gfx_text(x, y, line, COL_WHITE, cols * 8); y += 18;
         gfx_text(x, y, sz, COL_WHITE, cols * 8); y += 18;
+        if (launch_plan(g, &c, runs, sizeof runs, problem, sizeof problem))
+            y += 18 * wrap_text(x, y, cols, 2, runs, COL_WHITE);
+        else
+            y += 18 * wrap_text(x, y, cols, 2, problem, COL_ORANGE);
         const char *slash = strrchr(g->path, '\\');
         char folder[MAX_PATH];
         str_copy(folder, sizeof folder, g->path);
@@ -224,10 +240,11 @@ static void draw_side(void)
     y = y0 + 26;
     struct { int ver; const char *model; const char *label; } need[] = {
         {34, NULL, "1.3  (A500 games)"},
-        {40, "A1200", "3.1  A1200 (AGA)"},
+        {40, "A1200", "3.x  A1200 (AGA)"},
     };
     for (size_t k = 0; k < sizeof need / sizeof need[0]; k++) {
         bool ok = library_have_kick(need[k].ver, need[k].model);
+        if (need[k].ver == 40) ok = ok || library_have_kick(47, "A1200") || library_have_kick(39, "A1200");
         gfx_text(x, y, ok ? "Yes" : "No ", ok ? COL_WHITE : COL_ORANGE, 0);
         gfx_text(x + 32, y, need[k].label, ok ? COL_WHITE : COL_ORANGE, cols * 8 - 32);
         y += 18;
@@ -260,9 +277,7 @@ static void draw_request(void)
     gfx_window(x0, y0, x1, y1, "Amiga Xbox Request", false, false);
     int x = x0 + 16, y = y0 + 32, cols = (x1 - x0 - 32) / 8;
     y += 18 * wrap_text(x, y, cols, 2, ngames ? games[sel].name : "", COL_ORANGE) + 10;
-    gfx_text(x, y, "The emulator isn't in this test", COL_WHITE, cols * 8); y += 18;
-    gfx_text(x, y, "build yet. It checks the menu,", COL_WHITE, cols * 8); y += 18;
-    gfx_text(x, y, "your controller and the file scan.", COL_WHITE, cols * 8);
+    for (int i = 0; i < 3; i++, y += 18) gfx_text(x, y, req_lines[i], COL_WHITE, cols * 8);
     gfx_button((x0 + x1) / 2 - 40, y1 - 40, (x0 + x1) / 2 + 40, y1 - 14, "OK", true);
 }
 
@@ -426,8 +441,19 @@ int main(void)
             if (dir_pressed(IN_LEFT, now) || dir_pressed(IN_PGUP, now))  { move_sel(-LIST_ROWS); dirty = true; }
             if (dir_pressed(IN_RIGHT, now) || dir_pressed(IN_PGDN, now)) { move_sel(LIST_ROWS); dirty = true; }
             if (a && !was_a && ngames) {
-                log_printf("start: %s (%s)", games[sel].path, game_type_name(games[sel].type));
-                show_request = true; dirty = true;
+                emu_config c;
+                char runs[48], problem[48];
+                if (launch_plan(&games[sel], &c, runs, sizeof runs, problem, sizeof problem)) {
+                    log_printf("start: %s (%s)", games[sel].path, runs);
+                    emu_run(&c);                   /* only comes back if the core stops */
+                    log_printf("emulator stopped");
+                    log_close();
+                    XLaunchXBE("D:\\default.xbe");
+                } else {
+                    log_printf("start: %s - %s", games[sel].path, problem);
+                    request("This can't start yet:", problem, NULL);
+                }
+                dirty = true;
             }
             if (y && !was_y) { rescan(); dirty = true; }
         }

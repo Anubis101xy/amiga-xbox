@@ -1,6 +1,43 @@
 XBE_TITLE = Amiga\ Xbox
-SRCS = $(CURDIR)/src/main.c $(CURDIR)/src/gfx.c $(CURDIR)/src/library.c $(CURDIR)/src/util.c
 NXDK_DIR ?= $(CURDIR)/nxdk
 NXDK_SDL = y
+NXDK_CXX = y
+
+# Launcher menu
+MENU_SRCS = $(CURDIR)/src/main.c $(CURDIR)/src/gfx.c $(CURDIR)/src/library.c $(CURDIR)/src/util.c \
+            $(CURDIR)/src/launch.c
+
+# Glue between the menu, the Xbox and the emulator core
+PORT_SRCS = $(CURDIR)/port/glue.cpp $(CURDIR)/port/compat_cpp.cpp $(CURDIR)/port/osd.c \
+            $(CURDIR)/port/plat_xbox.c $(CURDIR)/port/compat.c
+
+# UAE4All2 emulator core (GPL v2), see core/uae4all2/README.md
+CORE_DIR = $(CURDIR)/core/uae4all2/src
+CORE_FILES = audio autoconf blitfunc blittable blitter cfgfile cia savedisk savestate custom disk \
+             drawing ersatz expansion filesys fsdb fsdb_unix gfxutil hardfile keybuf main \
+             memory missing native2amiga scsi-none writelog zfile sound_sdl_new \
+             m68k/fame/famec m68k/fame/m68k_intrf m68k/m68k_cmn_intrf
+CORE_SRCS = $(addprefix $(CORE_DIR)/, $(addsuffix .cpp, $(CORE_FILES)))
+
+SRCS = $(MENU_SRCS) $(PORT_SRCS) $(CORE_SRCS)
+
+CORE_INCLUDES = -I$(CORE_DIR) -I$(CORE_DIR)/include -I$(CORE_DIR)/gp2x -I$(CORE_DIR)/menu \
+                -I$(CORE_DIR)/gp2x/menu -I$(CORE_DIR)/vkbd -I$(CORE_DIR)/switch -I$(CURDIR)/port
+CORE_DEFINES = -DGP2X -DPANDORA -DUSE_AUTOCONFIG -DUSE_ZFILE -DUSE_FAME_CORE -DUSE_SDL -DUSE_SDL2 \
+               -DGCCCONSTFUNC= -DUSE_UNDERSCORE -DSHM_SUPPORT_LINKS=0 -DUNALIGNED_PROFITABLE \
+               -DOPTIMIZED_FLAGS -DOS_WITHOUT_MEMORY_MANAGEMENT -DNO_MAIN_IN_MAIN_C \
+               -DROM_PATH_PREFIX=\"D:\\\\\" -DDATA_PREFIX=\"D:\\\\\" -DSAVE_PREFIX=\"D:\\\\\" \
+               -DTHUMB_PREFIX=\"D:\\\\\" -DTMP_PREFIX=\"D:\\\\\" \
+               -DVERSION_MAJOR=\"2\" -DVERSION_MINOR=\"12\" -DVERSION=\"amiga-xbox\"
+
+CFLAGS += -O2 -I$(CURDIR)/port
+# the emulator needs more than the default 64 KB of stack
+LDFLAGS += -stack:1048576
 
 include $(NXDK_DIR)/Makefile
+
+# Flags for the core and glue only (not for nxdk's own libraries)
+CORE_OBJS = $(CORE_SRCS:.cpp=.obj) $(CURDIR)/port/glue.obj $(CURDIR)/port/compat_cpp.obj
+$(CORE_OBJS): CXXFLAGS += -O2 -fno-exceptions -fno-rtti -I$(CURDIR)/port/posix $(CORE_INCLUDES) \
+                          $(CORE_DEFINES) -include $(CURDIR)/port/compat.h -Wno-everything
+$(CURDIR)/port/compat.obj $(CURDIR)/port/plat_xbox.obj $(CURDIR)/port/osd.obj: CFLAGS += -I$(CURDIR)/port/posix

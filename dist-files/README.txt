@@ -1,29 +1,40 @@
-Amiga Xbox - test build
+Amiga Xbox - test build 0.2
 
 An Amiga emulator for the original Xbox (in progress).
 https://github.com/Anubis101xy/amiga-xbox
 
-This build is stage 1: the menu, controller and file scan. Picking a game
-does not start it yet.
-
 Install
-  1. Copy the 'Amiga Xbox' folder to the Xbox, e.g. E:\Apps\Amiga Xbox.
+  1. Copy the 'Amiga Xbox' folder to the Xbox, e.g. F:\EMU\Amiga Xbox.
      Do not put it in the WinUAEX folder: both use the name default.xbe.
-  2. Make two folders next to default.xbe:
-       roms   - your Kickstart .rom files (copy them from WinUAEX's roms folder)
-       games  - a few .adf, .hdf or .lha files
+  2. Next to default.xbe:
+       roms        your Kickstart .rom files (any names - they are recognised
+                   by their contents). For Workbench 3.2 hard disks add the
+                   3.2 A1200 ROM from your AmigaOS 3.2 CD (ROM\kicka1200.rom).
+       games or amigadisks   .adf and .hdf files
   3. Start default.xbe from your dashboard.
 
-Controls
+Which Amiga a game runs on
+  .adf floppy         A500: 68000, 512K chip + 512K, Kickstart 1.3
+  .adf with AGA in the name   A1200: 68020, AGA, 2 MB chip
+  .hdf hard disk      enhanced A1200: 68020 at double speed, AGA, 2 MB chip
+                      + 8 MB fast RAM, newest A1200 Kickstart (3.2 first)
+  Numbered disks (Game_1, Game_2 / Disk01, Disk02) show as one game.
+  WHDLoad: start the games .hdf made by Build-AmigaXbox.ps1.
+
+Menu controls
   D-pad / left stick   move        L / R triggers   page up / down
   A                    start       Y                look for games again
   Back + Start (hold)  back to the dashboard
 
-Settings
-  The first run writes amiga-xbox.ini next to default.xbe. Add games_dir=
-  lines to point at other folders (up to 8), e.g.
-    games_dir=E:\Emulators\WinUAEX\amigadisks
-  Each run also writes amiga-xbox.log, which helps if something goes wrong.
+Game controls
+  D-pad / left stick   joystick         A  fire      B  second fire
+  Right stick          mouse            R trigger  left click   L trigger  right click
+  X  Space   Y  Return   Back  Esc   Black  F1   White  F2
+  Start                game menu: insert next disk, reset, quit to the list
 
-Licence: GPL version 2 or later (LICENSE). The Topaz font is by dMG/t!s^dS!,
-see LICENSE-Topaz.txt.
+Settings
+  amiga-xbox.ini next to default.xbe: games_dir= (up to 8), rom_dir=, refresh=
+  amiga-xbox.log is written each run and helps if something goes wrong.
+
+Licence: GPL version 2 or later (LICENSE). Emulation by UAE4All2 (GPL v2).
+The Topaz font is by dMG/t!s^dS!, see LICENSE-Topaz.txt.

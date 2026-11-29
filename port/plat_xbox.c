@@ -1,0 +1,164 @@
+/* Xbox version of the platform layer: 16-bit video straight into the frame
+ * buffer, controllers through SDL, timing from the performance counter. */
+#include "plat.h"
+#include <hal/video.h>
+#include <hal/xbox.h>
+#include <windows.h>
+#include <SDL.h>
+#include <stdarg.h>
+#include <string.h>
+#include "../src/util.h"
+
+#define FB_W 640
+#define FB_H 480
+
+static int video_on;
+
+void plat_video_start(void)
+{
+    if (video_on) return;
+    VIDEO_MODE cur = XVideoGetMode();
+    /* same refresh as the menu (50 or 60 Hz), 16 bits per pixel (RGB565) */
+    if (!XVideoSetMode(FB_W, FB_H, 16, cur.refresh))
+        XVideoSetMode(FB_W, FB_H, 16, REFRESH_DEFAULT);
+    VIDEO_MODE vm = XVideoGetMode();
+    log_printf("emu video: %dx%d %d bpp %d Hz", vm.width, vm.height, vm.bpp, vm.refresh);
+    memset(XVideoGetFB(), 0, FB_W * FB_H * 2);
+    video_on = 1;
+}
+
+void plat_video_stop(void)
+{
+    if (!video_on) return;
+    memset(XVideoGetFB(), 0, FB_W * FB_H * 2);
+    video_on = 0;
+}
+
+void plat_present(const uint16_t *pixels, int w, int h, int pitch)
+{
+    if (!video_on) plat_video_start();
+    uint8_t *fb = XVideoGetFB();
+    static uint32_t line[FB_W / 2];
+    if (h > FB_H / 2) h = FB_H / 2;
+    int top = (FB_H / 2 - h) / 2;
+    for (int y = 0; y < h; y++) {
+        const uint16_t *src = (const uint16_t *)((const uint8_t *)pixels + y * pitch);
+        const void *out;
+        if (w >= FB_W) {
+            out = src;                       /* hires: one Amiga pixel per screen pixel */
+        } else {
+            for (int x = 0; x < FB_W / 2; x++) {   /* lores: each pixel twice */
+                uint32_t p = src[x];
+                line[x] = p | (p << 16);
+            }
+            out = line;
+        }
+        /* each Amiga line fills two screen lines; never read back from the
+         * frame buffer (it is write-combined and slow to read) */
+        memcpy(fb + (top + y) * 2 * FB_W * 2, out, FB_W * 2);
+        memcpy(fb + ((top + y) * 2 + 1) * FB_W * 2, out, FB_W * 2);
+    }
+}
+
+/* ------------------------------------------------------------ pads */
+
+static SDL_GameController *ctl[4];
+
+static void open_pads(void)
+{
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_CONTROLLERDEVICEADDED) {
+            SDL_GameController *c = SDL_GameControllerOpen(e.cdevice.which);
+            for (int i = 0; c && i < 4; i++) if (!ctl[i] || ctl[i] == c) { ctl[i] = c; break; }
+        } else if (e.type == SDL_CONTROLLERDEVICEREMOVED) {
+            for (int i = 0; i < 4; i++)
+                if (ctl[i] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(ctl[i])) == e.cdevice.which) {
+                    SDL_GameControllerClose(ctl[i]);
+                    ctl[i] = NULL;
+                }
+        }
+    }
+    static int scanned;
+    if (!scanned) {      /* pads opened by the menu before the emulator started */
+        scanned = 1;
+        for (int j = 0; j < SDL_NumJoysticks(); j++) {
+            if (!SDL_IsGameController(j)) continue;
+            SDL_GameController *c = SDL_GameControllerOpen(j);
+            int known = 0;
+            for (int i = 0; i < 4; i++) if (ctl[i] == c) known = 1;
+            for (int i = 0; c && !known && i < 4; i++) if (!ctl[i]) { ctl[i] = c; break; }
+        }
+    }
+}
+
+int plat_read_pads(plat_pad pads[4])
+{
+    open_pads();
+    SDL_GameControllerUpdate();
+    memset(pads, 0, sizeof(plat_pad) * 4);
+    int n = 0;
+    /* lowest port first, so "pad 1" is whichever port has a pad in it */
+    for (int port = 1; port <= 4 && n < 4; port++) {
+        for (int i = 0; i < 4; i++) {
+            SDL_GameController *c = ctl[i];
+            if (!c || SDL_GameControllerGetPlayerIndex(c) != port) continue;
+            plat_pad *p = &pads[n++];
+            p->connected = 1;
+            p->port = port;
+            static const struct { SDL_GameControllerButton b; uint32_t bit; } map[] = {
+                {SDL_CONTROLLER_BUTTON_A, PAD_A}, {SDL_CONTROLLER_BUTTON_B, PAD_B},
+                {SDL_CONTROLLER_BUTTON_X, PAD_X}, {SDL_CONTROLLER_BUTTON_Y, PAD_Y},
+                {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, PAD_WHITE}, {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, PAD_BLACK},
+                {SDL_CONTROLLER_BUTTON_START, PAD_START}, {SDL_CONTROLLER_BUTTON_BACK, PAD_BACK},
+                {SDL_CONTROLLER_BUTTON_LEFTSTICK, PAD_LSTICK}, {SDL_CONTROLLER_BUTTON_RIGHTSTICK, PAD_RSTICK},
+                {SDL_CONTROLLER_BUTTON_DPAD_UP, PAD_UP}, {SDL_CONTROLLER_BUTTON_DPAD_DOWN, PAD_DOWN},
+                {SDL_CONTROLLER_BUTTON_DPAD_LEFT, PAD_LEFT}, {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, PAD_RIGHT},
+            };
+            for (size_t k = 0; k < sizeof map / sizeof map[0]; k++)
+                if (SDL_GameControllerGetButton(c, map[k].b)) p->buttons |= map[k].bit;
+            p->lx = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX);
+            p->ly = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY);
+            p->rx = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTX);
+            p->ry = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY);
+            p->lt = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
+            p->rt = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
+        }
+    }
+    return n;
+}
+
+/* ------------------------------------------------------------ time, exit, log */
+
+uint64_t plat_time_us(void)
+{
+    static uint64_t per_us;
+    if (!per_us) {
+        per_us = SDL_GetPerformanceFrequency() / 1000000u;
+        if (!per_us) per_us = 1;
+    }
+    return SDL_GetPerformanceCounter() / per_us;
+}
+
+void plat_sleep_us(uint32_t us)
+{
+    uint64_t end = plat_time_us() + us;
+    if (us >= 2000) SDL_Delay((us - 1000) / 1000);   /* sleep most of it ... */
+    while (plat_time_us() < end) {}                  /* ... and wait out the rest */
+}
+
+void plat_back_to_menu(void)
+{
+    log_printf("emu: back to the game list");
+    log_close();
+    XLaunchXBE("D:\\default.xbe");
+    XReboot();
+}
+
+void plat_log(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    log_vprintf(fmt, ap);
+    va_end(ap);
+}

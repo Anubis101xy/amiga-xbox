@@ -33,6 +33,15 @@ int str_icmp(const char *a, const char *b)
     }
 }
 
+int str_icmp_n(const char *a, const char *b, size_t n)
+{
+    for (; n; n--, a++, b++) {
+        int ca = tolower((unsigned char)*a), cb = tolower((unsigned char)*b);
+        if (ca != cb || !ca) return ca - cb;
+    }
+    return 0;
+}
+
 bool ends_with_i(const char *s, const char *suffix)
 {
     size_t ls = strlen(s), lx = strlen(suffix);
@@ -65,15 +74,20 @@ void log_open(const char *path)
     log_file = fopen(path, "w");
 }
 
-void log_printf(const char *fmt, ...)
+void log_vprintf(const char *fmt, va_list ap)
 {
     if (!log_file) return;
-    va_list ap;
-    va_start(ap, fmt);
     vfprintf(log_file, fmt, ap);
-    va_end(ap);
     fputs("\r\n", log_file);
     fflush(log_file);
+}
+
+void log_printf(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    log_vprintf(fmt, ap);
+    va_end(ap);
 }
 
 void log_close(void)

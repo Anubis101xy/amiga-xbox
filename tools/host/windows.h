@@ -25,3 +25,5 @@ static HANDLE FindFirstFileA(const char *pat, WIN32_FIND_DATAA *fd) {
 static void FindClose(HANDLE h) { host_find *f = h; closedir(f->d); free(f); }
 static FILE *host_fopen(const char *p, const char *m) { char q[1024]; host_path(q, p); return fopen(q, m); }
 #define fopen host_fopen
+#define INVALID_FILE_ATTRIBUTES ((DWORD)-1)
+static DWORD GetFileAttributesA(const char *p) { char q[1024]; struct stat st; host_path(q, p); return stat(q, &st) ? INVALID_FILE_ATTRIBUTES : (S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : 0); }

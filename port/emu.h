@@ -1,0 +1,42 @@
+/* Interface between the launcher menu and the UAE4All2 core. */
+#pragma once
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define EMU_PATH     260
+#define EMU_MAX_DISKS 16
+
+typedef enum {
+    MACHINE_A500,    /* 68000, OCS/ECS, 512K chip + 512K slow, Kickstart 1.3 */
+    MACHINE_A1200,   /* 68020, AGA, 2 MB chip + 8 MB fast, Kickstart 3.x     */
+} emu_machine;
+
+typedef struct {
+    emu_machine machine;
+    char kickstart[EMU_PATH];
+
+    /* Floppy disks. disks[0] goes in DF0:, the rest can be swapped in
+     * from the in-game menu (multi-disk games). */
+    int  ndisks;
+    char disks[EMU_MAX_DISKS][EMU_PATH];
+
+    /* Hard disk images, DH0: first (that one boots). */
+    int  nhard;
+    char hard[4][EMU_PATH];
+
+    int  ntsc;        /* 1: run the Amiga at 60 Hz (NTSC) instead of 50 Hz */
+    int  cpu_speed;   /* 0 normal, 1 twice as fast, 2 four times */
+    int  fast_mb;     /* fast RAM in MB (0, 1, 2, 4 or 8) */
+    int  hires;       /* 1: 640-pixel display (Workbench), 0: 320 (games) */
+    int  no_sound;    /* 1: no sound (speed tests) */
+
+    char name[96];    /* shown in the in-game menu */
+} emu_config;
+
+/* Runs the emulator; returns when the user quits from the in-game menu. */
+void emu_run(const emu_config *cfg);
+
+#ifdef __cplusplus
+}
+#endif

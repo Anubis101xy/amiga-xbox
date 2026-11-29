@@ -1,4 +1,6 @@
 #include "library.h"
+#include "../port/emu.h"
+#define EMU_SET_MAX EMU_MAX_DISKS
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -100,6 +102,11 @@ const char *game_type_name(game_type t)
     return "?";
 }
 
+static game_t found[MAX_GAMES];   /* every file, before multi-disk sets are joined */
+static int    nfound;
+static char   disk_pool[MAX_GAMES][MAX_PATH];
+static int    ndisk_pool;
+
 static void scan_dir(const char *dir, int depth)
 {
     char pattern[MAX_PATH];
@@ -119,14 +126,16 @@ static void scan_dir(const char *dir, int depth)
             continue;
         }
         int t = type_from_name(fd.cFileName);
-        if (t < 0 || ngames >= MAX_GAMES) continue;
-        game_t *g = &games[ngames++];
+        if (t < 0 || nfound >= MAX_GAMES) continue;
+        game_t *g = &found[nfound++];
+        memset(g, 0, sizeof *g);
         str_copy(g->path, sizeof g->path, full);
         str_copy(g->name, sizeof g->name, fd.cFileName);
         char *dot = strrchr(g->name, '.');
         if (dot) *dot = 0;
         g->size = fd.nFileSizeLow;
         g->type = (game_type)t;
+        g->ndisks = 1;
     } while (FindNextFileA(h, &fd));
     FindClose(h);
 }
@@ -136,14 +145,135 @@ static int cmp_game(const void *a, const void *b)
     return str_icmp(((const game_t *)a)->name, ((const game_t *)b)->name);
 }
 
+/* Finds a disk number in a file name and returns it (0 if there is none),
+ * with the rest of the name in base:
+ *   kind 1: "Lemmings3 AGA Disk01", "Game (Disk 2 of 3)"
+ *   kind 2: "Lemmings2_3", "OutRunEuropa-1", "Game 2"
+ *   kind 3: "lemm1" (a short number straight after a letter) */
+static int disk_number(const char *name, char *base, size_t base_size, int *kind)
+{
+    size_t n = strlen(name);
+    *kind = 0;
+    str_copy(base, base_size, name);
+    for (size_t i = 0; i + 4 <= n; i++) {          /* kind 1 */
+        if (tolower((unsigned char)name[i]) != 'd' || str_icmp_n(name + i, "disk", 4)) continue;
+        size_t j = i + 4;
+        while (j < n && (name[j] == ' ' || name[j] == '_' || name[j] == '-')) j++;
+        if (j >= n || !isdigit((unsigned char)name[j])) continue;
+        int num = atoi(name + j);
+        size_t cut = i;
+        while (cut > 0 && strchr(" _-([", name[cut - 1])) cut--;
+        if (cut == 0) continue;
+        if (cut < base_size) base[cut] = 0;
+        *kind = 1;
+        return num;
+    }
+    size_t d = n;                                    /* kinds 2 and 3 */
+    while (d > 0 && isdigit((unsigned char)name[d - 1])) d--;
+    if (d == n || n - d > 2 || d == 0) return 0;
+    int num = atoi(name + d);
+    if (strchr(" _-", name[d - 1])) {
+        size_t cut = d - 1;
+        while (cut > 0 && strchr(" _-", name[cut - 1])) cut--;
+        if (cut == 0) return 0;
+        base[cut] = 0;
+        *kind = 2;
+        return num;
+    }
+    if (isalpha((unsigned char)name[d - 1])) {
+        base[d] = 0;
+        *kind = 3;
+        return num;
+    }
+    return 0;
+}
+
+static void folder_of(const char *path, char *out, size_t n)
+{
+    str_copy(out, n, path);
+    char *s = strrchr(out, '\\');
+    if (s) *s = 0;
+}
+
+/* Joins numbered floppy images in the same folder into one entry. */
+static void group_disks(void)
+{
+    static char base[MAX_GAMES][96];
+    static int num[MAX_GAMES], kind[MAX_GAMES], used[MAX_GAMES];
+    for (int i = 0; i < nfound; i++) {
+        used[i] = 0;
+        num[i] = found[i].type == GAME_FLOPPY ? disk_number(found[i].name, base[i], sizeof base[i], &kind[i]) : 0;
+        if (!num[i]) { kind[i] = 0; str_copy(base[i], sizeof base[i], found[i].name); }
+    }
+    ngames = ndisk_pool = 0;
+    /* numbered files first, so an un-numbered first disk ("Lotus" next to
+     * "Lotus_2") can still join its set */
+    for (int pass = 0; pass < 2; pass++)
+    for (int i = 0; i < nfound && ngames < MAX_GAMES; i++) {
+        if (used[i] || (pass == 0 && !num[i])) continue;
+        int member[EMU_SET_MAX], nm = 0;
+        if (num[i]) {
+            char fi[MAX_PATH], fj[MAX_PATH];
+            folder_of(found[i].path, fi, sizeof fi);
+            for (int j = 0; j < nfound && nm < EMU_SET_MAX; j++) {
+                if (used[j] || found[j].type != GAME_FLOPPY) continue;
+                folder_of(found[j].path, fj, sizeof fj);
+                if (str_icmp(fi, fj) || str_icmp(base[i], base[j])) continue;
+                /* same kind of numbering, or the un-numbered first disk of a "_2" set */
+                if ((num[j] && kind[j] == kind[i]) || (!num[j] && kind[i] == 2)) member[nm++] = j;
+            }
+            /* sort by disk number; an un-numbered file counts as disk 1 */
+            for (int a = 0; a < nm; a++)
+                for (int b = a + 1; b < nm; b++) {
+                    int na = num[member[a]] ? num[member[a]] : 1, nb = num[member[b]] ? num[member[b]] : 1;
+                    if (nb < na) { int t = member[a]; member[a] = member[b]; member[b] = t; }
+                }
+            bool ok = nm >= 2;
+            for (int a = 0; ok && a + 1 < nm; a++) {
+                int na = num[member[a]] ? num[member[a]] : 1, nb = num[member[a + 1]] ? num[member[a + 1]] : 1;
+                if (na == nb) ok = false;
+            }
+            if (ok && kind[i] == 3 && num[member[0]] != 1) ok = false;
+            if (!ok) nm = 0;
+        }
+        game_t *g = &games[ngames++];
+        if (nm < 2) {                                  /* a single game */
+            *g = found[i];
+            used[i] = 1;
+            g->disk0 = ndisk_pool;
+            str_copy(disk_pool[ndisk_pool++], MAX_PATH, g->path);
+            continue;
+        }
+        *g = found[member[0]];
+        str_copy(g->name, sizeof g->name, base[i]);
+        g->ndisks = nm;
+        g->disk0 = ndisk_pool;
+        g->size = 0;
+        for (int a = 0; a < nm && ndisk_pool < MAX_GAMES; a++) {
+            used[member[a]] = 1;
+            g->size += found[member[a]].size;
+            str_copy(disk_pool[ndisk_pool++], MAX_PATH, found[member[a]].path);
+        }
+        log_printf("scan: %s = %d disks", g->name, nm);
+    }
+}
+
+const char *library_disk_path(const game_t *g, int k)
+{
+    if (k < 0 || k >= g->ndisks) k = 0;
+    return disk_pool[g->disk0 + k];
+}
+
 int library_scan_games(void)
 {
-    ngames = 0;
+    nfound = 0;
     for (int i = 0; i < settings.ngame_dirs; i++) {
-        int before = ngames;
+        int before = nfound;
         scan_dir(settings.game_dirs[i], 0);
-        log_printf("scan: %s -> %d games", settings.game_dirs[i], ngames - before);
+        log_printf("scan: %s -> %d files", settings.game_dirs[i], nfound - before);
     }
+    qsort(found, nfound, sizeof found[0], cmp_game);
+    group_disks();
     qsort(games, ngames, sizeof games[0], cmp_game);
     return ngames;
 }
@@ -223,9 +353,13 @@ static void identify_rom(rom_t *r)
     }
 }
 
+/* Newest Kickstart first; extension ROMs and unknown files last. */
 static int cmp_rom(const void *a, const void *b)
 {
-    return str_icmp(((const rom_t *)a)->file, ((const rom_t *)b)->file);
+    const rom_t *x = (const rom_t *)a, *y = (const rom_t *)b;
+    int vx = x->ver > 0 && x->ver < 100 ? x->ver : 0, vy = y->ver > 0 && y->ver < 100 ? y->ver : 0;
+    if (vx != vy) return vy - vx;
+    return str_icmp(x->desc, y->desc);
 }
 
 int library_scan_roms(void)

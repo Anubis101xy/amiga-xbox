@@ -1,0 +1,116 @@
+/* PC test version of the platform layer: no window, frames are saved as
+ * PPM images. Used to check that the core boots before trying it on the Xbox.
+ *
+ * Environment:
+ *   AMIGA_DUMP=50,500,1500   frame numbers to save as frame_NNNNN.ppm
+ *   AMIGA_FRAMES=2000        stop after this many frames
+ *   AMIGA_OUT=/tmp/out       folder for the images
+ *   AMIGA_PRESS=600:A,700:START   press a pad button for 5 frames at a frame */
+#include "plat.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <time.h>
+#include <unistd.h>
+
+static unsigned long frame;
+static uint32_t screen[640 * 480];
+
+void plat_video_start(void) {}
+void plat_video_stop(void) {}
+
+static int listed(const char *env, unsigned long n)
+{
+    const char *s = getenv(env);
+    while (s && *s) {
+        if (strtoul(s, NULL, 10) == n) return 1;
+        s = strchr(s, ',');
+        if (s) s++;
+    }
+    return 0;
+}
+
+void plat_present(const uint16_t *pixels, int w, int h, int pitch)
+{
+    frame++;
+    /* same scaling as the Xbox: lines doubled, lores pixels doubled */
+    for (int y = 0; y < 480; y++) {
+        int sy = y / 2;
+        for (int x = 0; x < 640; x++) {
+            uint16_t p = 0;
+            if (sy < h) p = ((const uint16_t *)((const uint8_t *)pixels + sy * pitch))[w >= 640 ? x : x / 2];
+            screen[y * 640 + x] = ((p >> 11) & 31) << 19 | ((p >> 5) & 63) << 10 | (p & 31) << 3;
+        }
+    }
+    if (listed("AMIGA_DUMP", frame)) {
+        char path[512];
+        snprintf(path, sizeof path, "%s/frame_%05lu.ppm", getenv("AMIGA_OUT") ? getenv("AMIGA_OUT") : ".", frame);
+        FILE *f = fopen(path, "wb");
+        fprintf(f, "P6\n640 480\n255\n");
+        for (int i = 0; i < 640 * 480; i++) {
+            unsigned char rgb[3] = {(unsigned char)(screen[i] >> 16), (unsigned char)(screen[i] >> 8), (unsigned char)screen[i]};
+            fwrite(rgb, 1, 3, f);
+        }
+        fclose(f);
+        fprintf(stderr, "[host] saved %s\n", path);
+    }
+    const char *max = getenv("AMIGA_FRAMES");
+    if (max && frame >= strtoul(max, NULL, 10)) {
+        fprintf(stderr, "[host] stopping after %lu frames\n", frame);
+        exit(0);
+    }
+}
+
+int plat_read_pads(plat_pad pads[4])
+{
+    memset(pads, 0, sizeof(plat_pad) * 4);
+    pads[0].connected = 1;
+    pads[0].port = 1;
+    const char *s = getenv("AMIGA_PRESS");
+    while (s && *s) {
+        unsigned long at = strtoul(s, NULL, 10);
+        const char *name = strchr(s, ':');
+        if (!name) break;
+        name++;
+        if (frame >= at && frame < at + 5) {
+            if (!strncmp(name, "A", 1) && name[1] != 'B') pads[0].buttons |= PAD_A;
+            if (!strncmp(name, "START", 5)) pads[0].buttons |= PAD_START;
+            if (!strncmp(name, "DOWN", 4)) pads[0].buttons |= PAD_DOWN;
+            if (!strncmp(name, "B", 1)) pads[0].buttons |= PAD_B;
+            if (!strncmp(name, "Y", 1)) pads[0].buttons |= PAD_Y;
+        }
+        s = strchr(s, ',');
+        if (s) s++;
+    }
+    return 1;
+}
+
+uint64_t plat_time_us(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000u + ts.tv_nsec / 1000;
+}
+
+void plat_sleep_us(uint32_t us)
+{
+    /* run as fast as possible unless AMIGA_REALTIME is set */
+    if (getenv("AMIGA_REALTIME")) usleep(us);
+}
+
+void plat_back_to_menu(void)
+{
+    fprintf(stderr, "[host] back to menu\n");
+    exit(0);
+}
+
+void plat_log(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(stderr, "[emu] ");
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
+}

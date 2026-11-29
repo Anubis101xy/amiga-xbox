@@ -81,8 +81,8 @@ void gfx_screen(int y, const char *title, const char *right)
     gfx_fill(0, y, SCREEN_W, 20, COL_WHITE);
     gfx_text(32, y + 2, title, COL_BLUE, 0);
     if (right && *right)
-        gfx_text(SCREEN_W - 84 - gfx_text_width(right), y + 2, right, COL_BLUE, 0);
-    depth_gadgets(SCREEN_W - 34, y);
+        gfx_text(SCREEN_W - 104 - gfx_text_width(right), y + 2, right, COL_BLUE, 0);
+    depth_gadgets(SCREEN_W - 50, y);   /* clear of the right edge, which TVs crop */
     gfx_fill(0, y + 20, SCREEN_W, 2, COL_BLACK);
 }
 

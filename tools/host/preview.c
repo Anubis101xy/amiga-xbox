@@ -1,5 +1,7 @@
 /* Renders the stage 1 menu to a PPM image on the host, using the real
  * drawing and scanning code. usage: preview GAMES_DIR ROM_DIR OUT.ppm [request] */
+#include "../../port/emu.h"
+void emu_run(const emu_config *c) { (void)c; }
 #define main app_main
 #include "../../src/main.c"
 #undef main
@@ -11,7 +13,7 @@ int main(int argc, char **argv)
     str_copy(settings.rom_dir, MAX_PATH, argv[2]);
     pads[0] = &host_pad;
     rescan();
-    move_sel(3);
+    move_sel(getenv("SEL") ? atoi(getenv("SEL")) : 3);
     show_request = argc > 4;
     draw_all();
     FILE *f = fopen(argv[3], "wb");

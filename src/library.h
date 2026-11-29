@@ -14,10 +14,12 @@ typedef enum {
 } game_type;
 
 typedef struct {
-    char      path[MAX_PATH];
-    char      name[96];          /* file name without extension */
-    uint32_t  size;
+    char      path[MAX_PATH];    /* first (or only) file */
+    char      name[96];          /* file name without extension, or the set name */
+    uint32_t  size;              /* bytes, all disks together */
     game_type type;
+    int       ndisks;            /* > 1 for a multi-disk set */
+    int       disk0;             /* index of its first disk, see library_disk_path */
 } game_t;
 
 typedef struct {
@@ -55,3 +57,5 @@ int  library_scan_roms(void);
 bool library_have_kick(int ver, const char *model);
 
 const char *game_type_name(game_type t);
+/* Path of disk k (0-based) of a game. */
+const char *library_disk_path(const game_t *g, int k);
