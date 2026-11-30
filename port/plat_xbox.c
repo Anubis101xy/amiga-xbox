@@ -20,6 +20,13 @@ static uint8_t *menu_fb;              /* the frame buffer nxdk set up */
 static uint8_t *bufs[3];              /* ours: drawn into in turn, shown when done */
 static int next_buf;
 
+/* Shows a frame buffer: the display chip takes its physical address (the
+ * mapped address from MmAllocateContiguousMemoryEx would trip nxdk's assert) */
+static void show_fb(uint8_t *fb)
+{
+    XVideoSetFB((unsigned char *)MmGetPhysicalAddress(fb));
+}
+
 /* in nxdk's hal (video.c) but not in its header: sets a mode by its kernel
  * mode number, without XVideoSetMode's check of the console's region */
 void XVideoInit(DWORD dwMode, int width, int height, int bpp);
@@ -93,7 +100,7 @@ void plat_video_stop(void)
 {
     if (!video_on) return;
     memset(menu_fb, 0, FB_W * FB_H * 2);
-    XVideoSetFB(menu_fb);
+    show_fb(menu_fb);
     video_on = 0;
 }
 
@@ -104,7 +111,7 @@ void plat_present(const uint16_t *pixels, int w, int h, int pitch, int lines)
     screen_render(dst, FB_W * 2, pixels, w, h, pitch, lines);
     if (bufs[0]) {
         asm __volatile__("sfence");
-        XVideoSetFB(dst);                /* the display picks it up at its next frame */
+        show_fb(dst);                    /* the display picks it up at its next frame */
         next_buf = (next_buf + 1) % 3;
     }
 }
