@@ -31,6 +31,9 @@ static const char default_settings[] =
     "; video     = own: the console's own TV mode. pal50: PAL 50 Hz while a game\r\n"
     ";             runs, also on an NTSC console (nothing is changed in the\r\n"
     ";             EEPROM). Set it from the game menu, which checks you can see it.\r\n"
+    "; mouse_deadzone = how far the right stick must move before the pointer\r\n"
+    ";             does, 1000-24000 (8000). Raise it if the pointer creeps.\r\n"
+    "; mouse_speed = pointer speed in percent, 10-400 (100).\r\n"
     "\r\n"
     "games_dir=D:\\games\r\n"
     "games_dir=D:\\amigadisks\r\n"
@@ -39,7 +42,9 @@ static const char default_settings[] =
     "picture=fit\r\n"
     "picture_lines=228\r\n"
     "picture_shift=0\r\n"
-    "video=own\r\n";
+    "video=own\r\n"
+    "mouse_deadzone=8000\r\n"
+    "mouse_speed=100\r\n";
 
 static const char *settings_path_used;
 
@@ -83,6 +88,10 @@ void settings_load(const char *path)
             settings.picture_shift = atoi(val);
         } else if (!str_icmp(key, "video")) {
             settings.video_pal = !str_icmp(val, "pal50") || !str_icmp(val, "pal");
+        } else if (!str_icmp(key, "mouse_deadzone")) {
+            settings.mouse_deadzone = atoi(val);
+        } else if (!str_icmp(key, "mouse_speed")) {
+            settings.mouse_speed = atoi(val);
         } else if (!str_icmp(key, "rom_dir")) {
             str_copy(settings.rom_dir, MAX_PATH, val);
             strip_slash(settings.rom_dir);

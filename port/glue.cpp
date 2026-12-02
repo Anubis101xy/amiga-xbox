@@ -3,6 +3,8 @@
  * gp2x.cpp and menu_config.cpp. */
 #include "sysconfig.h"
 #include "sysdeps.h"
+#include <math.h>
+#include <stdlib.h>
 #include "config.h"
 #include "uae.h"
 #include "options.h"
@@ -37,6 +39,7 @@
 extern void real_main(int argc, char **argv);
 extern int moveY;                    /* drawing.cpp: first line drawn, from the top */
 static int screen_sharp, screen_lines = 228, screen_shift;   /* picture on the TV, see present() */
+static int rest_rx, rest_ry, rest_known, still_frames, last_rx, last_ry;  /* stick mouse, see stick_mouse() */
 
 /* ------------------------------------------------------------ settings */
 
@@ -133,6 +136,9 @@ void SetDefaultMenuSettings(int general)
     screen_sharp = cfg.picture_sharp;
     screen_lines = cfg.picture_lines >= 160 && cfg.picture_lines <= 240 ? cfg.picture_lines : 228;
     screen_shift = cfg.picture_shift;
+    if (cfg.mouse_deadzone < 1000 || cfg.mouse_deadzone > 24000) cfg.mouse_deadzone = 8000;
+    if (cfg.mouse_speed < 10 || cfg.mouse_speed > 400) cfg.mouse_speed = 100;
+    rest_known = 0;
     moveY = 0;
 
     produce_sound = changed_produce_sound = cfg.no_sound ? 0 : 2;
@@ -368,6 +374,44 @@ static void key_edge(uint32_t now, uint32_t before, uint32_t mask, int amiga_key
 
 static void ingame_menu(void);
 
+/* ---- mouse on the right stick
+ * Worn Xbox sticks often don't come back to the middle, which made the
+ * pointer creep. So the mouse works from where the stick rests: taken when
+ * the Amiga starts, and nudged when the stick has sat still near that for
+ * three seconds. Past a round dead zone (mouse_deadzone) the speed
+ * rises with the square of the push: fine control near the middle, fast at
+ * the edge (mouse_speed, in percent). */
+static void stick_mouse(int rx, int ry)
+{
+    int near_mid = rx > -14000 && rx < 14000 && ry > -14000 && ry < 14000;
+    if (!rest_known && near_mid) {
+        rest_rx = rx; rest_ry = ry; rest_known = 1;
+        plat_log("mouse: right stick rests at %d, %d (dead zone %d)", rx, ry, cfg.mouse_deadzone);
+    }
+    int moved = abs(rx - last_rx) > 600 || abs(ry - last_ry) > 600;
+    last_rx = rx; last_ry = ry;
+    still_frames = (near_mid && !moved) ? still_frames + 1 : 0;
+    /* only small corrections, inside the dead zone: holding the stick still
+     * on purpose for a slow move must not become the new middle */
+    if (still_frames >= 150 && (abs(rx - rest_rx) > 300 || abs(ry - rest_ry) > 300) &&
+        abs(rx - rest_rx) < cfg.mouse_deadzone * 3 / 4 && abs(ry - rest_ry) < cfg.mouse_deadzone * 3 / 4) {
+        static int logged;
+        if (logged++ < 10) plat_log("mouse: right stick now rests at %d, %d", rx, ry);
+        rest_rx = rx; rest_ry = ry;
+    }
+    if (still_frames >= 150) still_frames = 0;
+
+    float dx = (float)(rx - rest_rx), dy = (float)(ry - rest_ry);
+    float m = sqrtf(dx * dx + dy * dy), dead = (float)cfg.mouse_deadzone;
+    if (m <= dead) return;
+    float t = (m - dead) / (32767.0f - dead);
+    if (t > 1.0f) t = 1.0f;
+    /* lastmx/lastmy count 1/16 Amiga pixels: full push is 10 pixels a frame */
+    float speed = t * t * 160.0f * (float)cfg.mouse_speed / 100.0f;
+    lastmx += (int)(dx / m * speed);
+    lastmy += (int)(dy / m * speed);
+}
+
 /* Called by the core once per frame. */
 void handle_events(void)
 {
@@ -375,10 +419,7 @@ void handle_events(void)
     uint32_t b = pads[0].connected ? pads[0].buttons : 0;
 
     /* mouse on the right stick, buttons on the triggers */
-    const int dead = 6000;
-    int rx = pads[0].rx, ry = pads[0].ry;
-    if (rx > dead || rx < -dead) lastmx += (rx - (rx > 0 ? dead : -dead)) / 192;
-    if (ry > dead || ry < -dead) lastmy += (ry - (ry > 0 ? dead : -dead)) / 192;
+    if (pads[0].connected) stick_mouse(pads[0].rx, pads[0].ry);
     buttonstate[0] = pads[0].rt > 12000 || (b & PAD_RSTICK);
     buttonstate[2] = pads[0].lt > 12000;
 

@@ -36,6 +36,8 @@ typedef struct {
     int  picture_lines;   /* fit mode: TV lines used, in Amiga lines (160-240) */
     int  picture_shift;   /* sharp mode: move the picture up (+) or down (-) */
     int  video_pal;       /* 1: PAL 50 Hz output while the emulator runs */
+    int  mouse_deadzone;  /* right stick: how far to push before the pointer moves (of 32767) */
+    int  mouse_speed;     /* right stick: pointer speed, percent */
 
     /* Saves a setting in amiga-xbox.ini (NULL in the PC test build) */
     void (*save_setting)(const char *key, const char *value);

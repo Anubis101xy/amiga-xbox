@@ -60,6 +60,8 @@ bool launch_plan(const game_t *g, emu_config *c, char *runs_as, size_t runs_n, c
     c->picture_lines = settings.picture_lines ? settings.picture_lines : 228;
     c->picture_shift = settings.picture_shift;
     c->video_pal = settings.video_pal;
+    c->mouse_deadzone = settings.mouse_deadzone;
+    c->mouse_speed = settings.mouse_speed;
     c->save_setting = settings_save_value;
 
     switch (g->type) {

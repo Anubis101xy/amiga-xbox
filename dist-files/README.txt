@@ -43,6 +43,9 @@ Settings
   console, so PAL games scroll smoothly. Nothing is written to the EEPROM:
   the game list is back in the console's own mode. Turn it on from the game
   menu (TV signal), which goes back by itself if you don't press A.
+  mouse_deadzone=8000 (1000-24000): raise it if the pointer creeps on its own
+  (worn sticks). mouse_speed=100 (percent). The mouse also learns where your
+  right stick rests when a game starts - don't touch it while it loads.
   amiga-xbox.log is written each run and helps if something goes wrong.
 
 Licence: GPL version 2 or later (LICENSE). Emulation by UAE4All2 (GPL v2).

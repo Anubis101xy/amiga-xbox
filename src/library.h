@@ -42,6 +42,8 @@ typedef struct {
     int  picture_lines;         /* picture_lines= (fit mode) */
     int  picture_shift;         /* picture_shift= (sharp mode) */
     int  video_pal;             /* video=pal50 */
+    int  mouse_deadzone;        /* mouse_deadzone= */
+    int  mouse_speed;           /* mouse_speed= (percent) */
 } settings_t;
 
 /* Sets key=value in amiga-xbox.ini, replacing the key's line or adding one. */
