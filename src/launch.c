@@ -15,14 +15,17 @@ static const rom_t *find_rom(int ver, const char *model)
     return NULL;
 }
 
-static const rom_t *rom_for(emu_machine m)
+/* The newest suitable ROM for a model, unless the Settings name one. */
+const rom_t *launch_auto_rom(int model)
 {
+    const rom_t *chosen = library_rom_by_file(model == 0 ? settings.kick_a500 : settings.kick_a1200);
+    if (chosen && !chosen->encrypted) return chosen;
     static const struct { int ver; const char *model; } a500[] = {
         {34, NULL}, {33, "A500"}, {37, NULL}, {40, "A500"}};
     /* 3.2 first: Workbench 3.2 images need it, and WHDLoad runs on it too */
     static const struct { int ver; const char *model; } a1200[] = {
         {47, "A1200"}, {46, "A1200"}, {45, "A1200"}, {40, "A1200"}, {39, "A1200"}};
-    if (m == MACHINE_A500) {
+    if (model == 0) {
         for (size_t i = 0; i < sizeof a500 / sizeof a500[0]; i++) {
             const rom_t *r = find_rom(a500[i].ver, a500[i].model);
             if (r) return r;
@@ -50,8 +53,17 @@ static bool name_says_aga(const char *s)
     return false;
 }
 
-bool launch_plan(const game_t *g, emu_config *c, char *runs_as, size_t runs_n, char *problem, size_t prob_n)
+int launch_auto_model(const game_t *g)
 {
+    if (g->type == GAME_HARDDISK || g->type == GAME_WHDLOAD) return 1;
+    return name_says_aga(g->name) ? 1 : 0;
+}
+
+bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *runs_as, size_t runs_n,
+                 char *problem, size_t prob_n)
+{
+    game_cfg_t none;
+    if (!gc) { gamecfg_defaults(&none); gc = &none; }
     memset(c, 0, sizeof *c);
     if (runs_as && runs_n) runs_as[0] = 0;
     if (problem && prob_n) problem[0] = 0;
@@ -62,40 +74,53 @@ bool launch_plan(const game_t *g, emu_config *c, char *runs_as, size_t runs_n, c
     c->video_pal = settings.video_pal;
     c->mouse_deadzone = settings.mouse_deadzone;
     c->mouse_speed = settings.mouse_speed;
+    c->floppy_speed = settings.floppy_speed;
+    c->no_sound = settings.sound_off;
     c->save_setting = settings_save_value;
+    c->slow_kb = -1;
 
-    switch (g->type) {
-    case GAME_FLOPPY:
-    case GAME_ARCHIVE:
-        if (ends_with_i(g->path, ".ipf") || ends_with_i(g->path, ".7z")) {
-            snprintf(problem, prob_n, "%s files not supported yet", ends_with_i(g->path, ".ipf") ? ".ipf" : ".7z");
-            return false;
-        }
-        if (name_says_aga(g->name)) {          /* stock A1200 for AGA floppies */
-            c->machine = MACHINE_A1200;
-            c->fast_mb = 0;
-        } else {                               /* A500 with 512K expansion */
-            c->machine = MACHINE_A500;
-        }
-        c->ndisks = g->ndisks > EMU_MAX_DISKS ? EMU_MAX_DISKS : g->ndisks;
-        for (int k = 0; k < c->ndisks; k++) str_copy(c->disks[k], EMU_PATH, library_disk_path(g, k));
-        break;
-    case GAME_HARDDISK:                        /* "enhanced" A1200 */
-        c->machine = MACHINE_A1200;
-        c->fast_mb = 8;
-        c->cpu_speed = 1;
-        c->hires = 1;
-        c->nhard = 1;
-        str_copy(c->hard[0], EMU_PATH, g->path);
-        break;
-    case GAME_WHDLOAD:
+    if (g->type == GAME_WHDLOAD) {
         snprintf(problem, prob_n, "WHDLoad .lha: use a games .hdf");
         return false;
     }
+    if (ends_with_i(g->path, ".ipf") || ends_with_i(g->path, ".7z")) {
+        snprintf(problem, prob_n, "%s files not supported yet", ends_with_i(g->path, ".ipf") ? ".ipf" : ".7z");
+        return false;
+    }
 
-    const rom_t *r = rom_for(c->machine);
+    /* automatic choices */
+    int model = launch_auto_model(g);
+    if (g->type == GAME_HARDDISK) {            /* "enhanced" A1200 */
+        c->fast_mb = 8;
+        c->cpu_speed = 1;
+        c->hires = 1;
+        str_copy(c->hard[c->nhard++], EMU_PATH, g->path);
+    } else {
+        c->ndisks = g->ndisks > EMU_MAX_DISKS ? EMU_MAX_DISKS : g->ndisks;
+        for (int k = 0; k < c->ndisks; k++) str_copy(c->disks[k], EMU_PATH, library_disk_path(g, k));
+    }
+
+    /* the game's own options */
+    if (gc->model != GC_AUTO && gc->model != model) {
+        model = gc->model;
+        if (g->type != GAME_HARDDISK) c->fast_mb = 0;
+    }
+    if (gc->cpu_speed != GC_AUTO) c->cpu_speed = gc->cpu_speed;
+    if (gc->chip_kb != GC_AUTO) c->chip_kb = gc->chip_kb;
+    if (gc->slow_kb != GC_AUTO) c->slow_kb = gc->slow_kb;
+    if (gc->fast_mb != GC_AUTO) c->fast_mb = gc->fast_mb;
+    if (gc->hires != GC_AUTO) c->hires = gc->hires;
+    if (gc->ntsc != GC_AUTO) c->ntsc = gc->ntsc;
+    if (gc->drives != GC_AUTO) c->drives = gc->drives;
+    c->joy_port = gc->joy_port;
+    for (int i = g->type == GAME_HARDDISK ? 1 : 0; i < 4 && c->nhard < 4; i++)
+        if (gc->hd[i][0]) str_copy(c->hard[c->nhard++], EMU_PATH, gc->hd[i]);
+    c->machine = model == 1 ? MACHINE_A1200 : MACHINE_A500;
+
+    const rom_t *r = library_rom_by_file(gc->kick);
+    if (!r || r->encrypted) r = launch_auto_rom(model);
     if (!r) {
-        snprintf(problem, prob_n, "Needs a %s Kickstart", c->machine == MACHINE_A500 ? "1.3" : "3.x A1200");
+        snprintf(problem, prob_n, "Needs a %s Kickstart", model == 0 ? "1.3" : "3.x A1200");
         return false;
     }
     str_copy(c->kickstart, EMU_PATH, r->path);
@@ -105,7 +130,8 @@ bool launch_plan(const game_t *g, emu_config *c, char *runs_as, size_t runs_n, c
         str_copy(ks, sizeof ks, r->desc);
         char *sp = strchr(ks, ' ');
         if (sp) *sp = 0;                       /* "3.2 (47.96) A1200" -> "3.2" */
-        snprintf(runs_as, runs_n, "%s, Kickstart %s", c->machine == MACHINE_A500 ? "A500" : "A1200", ks);
+        snprintf(runs_as, runs_n, "%s, Kickstart %s%s", model == 0 ? "A500" : "A1200", ks,
+                 gamecfg_is_auto(gc) ? "" : " *");
     }
     return true;
 }

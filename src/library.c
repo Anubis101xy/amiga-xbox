@@ -34,6 +34,14 @@ static const char default_settings[] =
     "; mouse_deadzone = how far the right stick must move before the pointer\r\n"
     ";             does, 1000-24000 (8000). Raise it if the pointer creeps.\r\n"
     "; mouse_speed = pointer speed in percent, 10-400 (100).\r\n"
+    "; kick_a500 / kick_a1200 = the Kickstart file (in rom_dir) to use for A500\r\n"
+    ";             and A1200 games; empty = the newest suitable one.\r\n"
+    "; floppy_speed = 100 (like a real drive), 200, 400 or 800 (faster loading,\r\n"
+    ";             a few games don't like it).\r\n"
+    "; sound     = on or off.\r\n"
+    ";\r\n"
+    "; Most of this can be changed with Y (Settings) in the game list, and each\r\n"
+    "; game's own options with X. Those are kept in the configs folder.\r\n"
     "\r\n"
     "games_dir=D:\\games\r\n"
     "games_dir=D:\\amigadisks\r\n"
@@ -44,7 +52,11 @@ static const char default_settings[] =
     "picture_shift=0\r\n"
     "video=own\r\n"
     "mouse_deadzone=8000\r\n"
-    "mouse_speed=100\r\n";
+    "mouse_speed=100\r\n"
+    "kick_a500=\r\n"
+    "kick_a1200=\r\n"
+    "floppy_speed=100\r\n"
+    "sound=on\r\n";
 
 static const char *settings_path_used;
 
@@ -87,7 +99,15 @@ void settings_load(const char *path)
         } else if (!str_icmp(key, "picture_shift")) {
             settings.picture_shift = atoi(val);
         } else if (!str_icmp(key, "video")) {
-            settings.video_pal = !str_icmp(val, "pal50") || !str_icmp(val, "pal");
+            settings.video_pal = !str_icmp(val, "pal50try") ? 2 : (!str_icmp(val, "pal50") || !str_icmp(val, "pal"));
+        } else if (!str_icmp(key, "kick_a500")) {
+            str_copy(settings.kick_a500, sizeof settings.kick_a500, val);
+        } else if (!str_icmp(key, "kick_a1200")) {
+            str_copy(settings.kick_a1200, sizeof settings.kick_a1200, val);
+        } else if (!str_icmp(key, "floppy_speed")) {
+            settings.floppy_speed = atoi(val);
+        } else if (!str_icmp(key, "sound")) {
+            settings.sound_off = !str_icmp(val, "off");
         } else if (!str_icmp(key, "mouse_deadzone")) {
             settings.mouse_deadzone = atoi(val);
         } else if (!str_icmp(key, "mouse_speed")) {
@@ -106,6 +126,10 @@ void settings_load(const char *path)
     if (!settings.rom_dir[0]) str_copy(settings.rom_dir, MAX_PATH, "D:\\roms");
     for (int i = 0; i < settings.ngame_dirs; i++) log_printf("settings: games_dir=%s", settings.game_dirs[i]);
     if (settings.picture_lines < 160 || settings.picture_lines > 240) settings.picture_lines = 228;
+    if (settings.mouse_deadzone < 1000 || settings.mouse_deadzone > 24000) settings.mouse_deadzone = 8000;
+    if (settings.mouse_speed < 10 || settings.mouse_speed > 400) settings.mouse_speed = 100;
+    if (settings.floppy_speed != 200 && settings.floppy_speed != 400 && settings.floppy_speed != 800)
+        settings.floppy_speed = 100;
     if (settings.picture_shift < -40 || settings.picture_shift > 40) settings.picture_shift = 0;
     log_printf("settings: rom_dir=%s refresh=%d", settings.rom_dir, settings.refresh);
     log_printf("settings: picture=%s picture_lines=%d picture_shift=%d video=%s", settings.picture_sharp ? "sharp" : "fit",
@@ -146,6 +170,29 @@ void settings_save_value(const char *key, const char *value)
     f = fopen(path, "wb");
     if (f) { fwrite(out, 1, o, f); fclose(f); }
     log_printf("settings: saved %s=%s", key, value);
+}
+
+void settings_save_all(void)
+{
+    char v[32];
+    settings_save_value("picture", settings.picture_sharp ? "sharp" : "fit");
+    snprintf(v, sizeof v, "%d", settings.picture_lines); settings_save_value("picture_lines", v);
+    snprintf(v, sizeof v, "%d", settings.picture_shift); settings_save_value("picture_shift", v);
+    settings_save_value("video", settings.video_pal == 2 ? "pal50try" : settings.video_pal ? "pal50" : "own");
+    snprintf(v, sizeof v, "%d", settings.mouse_deadzone); settings_save_value("mouse_deadzone", v);
+    snprintf(v, sizeof v, "%d", settings.mouse_speed); settings_save_value("mouse_speed", v);
+    settings_save_value("kick_a500", settings.kick_a500);
+    settings_save_value("kick_a1200", settings.kick_a1200);
+    snprintf(v, sizeof v, "%d", settings.floppy_speed); settings_save_value("floppy_speed", v);
+    settings_save_value("sound", settings.sound_off ? "off" : "on");
+}
+
+const rom_t *library_rom_by_file(const char *file)
+{
+    if (!file || !*file) return NULL;
+    for (int i = 0; i < nroms; i++)
+        if (!str_icmp(roms[i].file, file)) return &roms[i];
+    return NULL;
 }
 
 /* ------------------------------------------------------------ games */

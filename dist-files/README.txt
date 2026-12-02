@@ -1,4 +1,4 @@
-Amiga Xbox - test build 0.2.2
+Amiga Xbox - test build 0.3
 
 An Amiga emulator for the original Xbox (in progress).
 https://github.com/Anubis101xy/amiga-xbox
@@ -20,18 +20,27 @@ Which Amiga a game runs on
                       + 8 MB fast RAM, newest A1200 Kickstart (3.2 first)
   Numbered disks (Game_1, Game_2 / Disk01, Disk02) show as one game.
   WHDLoad: start the games .hdf made by Build-AmigaXbox.ps1.
+  All of this can be changed per game with X (Options).
+
+Hard drives
+  Every .hdf in your game folders can be put in a game's drives with X:
+  e.g. on Workbench32 set DH1: to your WHDLoad games .hdf and both drives
+  show on the Workbench. Up to four drives, DH0: boots.
 
 Menu controls
   D-pad / left stick   move        L / R triggers   page up / down
-  A                    start       Y                look for games again
+  A                    start       X                this game's options
+  Y                    settings (mouse, picture, TV, Kickstarts, floppy
+                       speed, sound, look for games again)
   Back + Start (hold)  back to the dashboard
+  In Options and Settings: left/right change a value, B saves and closes.
 
 Game controls
   D-pad / left stick   joystick         A  fire      B  second fire
   Right stick          mouse            R trigger  left click   L trigger  right click
   X  Space   Y  Return   Back  Esc   Black  F1   White  F2
-  Start                game menu: insert next disk, picture fit/sharp,
-                       TV signal (PAL 50 Hz), reset, quit to the list
+  Start                game menu: insert next disk, mouse speed (left/right),
+                       picture fit/sharp, TV signal (PAL 50 Hz), reset, quit
 
 Settings
   amiga-xbox.ini next to default.xbe: games_dir= (up to 8), rom_dir=, refresh=
@@ -46,6 +55,8 @@ Settings
   mouse_deadzone=8000 (1000-24000): raise it if the pointer creeps on its own
   (worn sticks). mouse_speed=100 (percent). The mouse also learns where your
   right stick rests when a game starts - don't touch it while it loads.
+  kick_a500= / kick_a1200= pick the Kickstart file, floppy_speed=100-800,
+  sound=on/off. Each game's own options are kept in the configs folder.
   amiga-xbox.log is written each run and helps if something goes wrong.
 
 Licence: GPL version 2 or later (LICENSE). Emulation by UAE4All2 (GPL v2).

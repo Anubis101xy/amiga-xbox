@@ -11,11 +11,18 @@ int main(int argc, char **argv)
     settings.ngame_dirs = 1;
     str_copy(settings.game_dirs[0], MAX_PATH, argv[1]);
     str_copy(settings.rom_dir, MAX_PATH, argv[2]);
+    settings.mouse_speed = 100; settings.mouse_deadzone = 8000; settings.picture_lines = 228;
+    settings.floppy_speed = 100;
     pads[0] = &host_pad;
     rescan();
     move_sel(getenv("SEL") ? atoi(getenv("SEL")) : 3);
-    show_request = argc > 4;
+    show_request = argc > 4 && !getenv("SCREEN");
     draw_all();
+    if (getenv("SCREEN")) {             /* settings or options, drawn once */
+        preview_once = 1;
+        if (!strcmp(getenv("SCREEN"), "settings")) settings_screen();
+        else game_options_screen(&games[sel]);
+    }
     FILE *f = fopen(argv[3], "wb");
     fprintf(f, "P6\n%d %d\n255\n", SCREEN_W, SCREEN_H);
     for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {

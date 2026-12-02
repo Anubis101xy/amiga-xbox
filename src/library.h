@@ -44,10 +44,18 @@ typedef struct {
     int  video_pal;             /* video=pal50 */
     int  mouse_deadzone;        /* mouse_deadzone= */
     int  mouse_speed;           /* mouse_speed= (percent) */
+    char kick_a500[64];         /* kick_a500= ROM file for A500 games, "" = automatic */
+    char kick_a1200[64];        /* kick_a1200= ROM file for A1200 games and .hdf */
+    int  floppy_speed;          /* floppy_speed= 100 (real), 200, 400, 800 */
+    int  sound_off;             /* sound=off */
 } settings_t;
 
 /* Sets key=value in amiga-xbox.ini, replacing the key's line or adding one. */
 void settings_save_value(const char *key, const char *value);
+/* Saves every setting the Settings screen can change. */
+void settings_save_all(void);
+/* The ROM with this file name, or NULL. */
+const rom_t *library_rom_by_file(const char *file);
 
 extern settings_t settings;
 extern game_t     games[MAX_GAMES];

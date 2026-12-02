@@ -27,7 +27,12 @@ typedef struct {
 
     int  ntsc;        /* 1: run the Amiga at 60 Hz (NTSC) instead of 50 Hz */
     int  cpu_speed;   /* 0 normal, 1 twice as fast, 2 four times */
+    int  chip_kb;     /* chip RAM: 512, 1024 or 2048 (0: the machine's own) */
+    int  slow_kb;     /* slow (trapdoor) RAM: 0 or 512 (-1: the machine's own) */
     int  fast_mb;     /* fast RAM in MB (0, 1, 2, 4 or 8) */
+    int  drives;      /* floppy drives, 1-4 (0: one, two for multi-disk games) */
+    int  floppy_speed;/* 100 like a real drive, 200/400/800 faster */
+    int  joy_port;    /* 1: pad in the mouse port (port 1) instead of port 2 */
     int  hires;       /* 1: 640-pixel display (Workbench), 0: 320 (games) */
     int  no_sound;    /* 1: no sound (speed tests) */
 
@@ -35,7 +40,7 @@ typedef struct {
     int  picture_sharp;   /* 1: exact line doubling, cropped to 240 lines */
     int  picture_lines;   /* fit mode: TV lines used, in Amiga lines (160-240) */
     int  picture_shift;   /* sharp mode: move the picture up (+) or down (-) */
-    int  video_pal;       /* 1: PAL 50 Hz output while the emulator runs */
+    int  video_pal;       /* 1: PAL 50 Hz output while the emulator runs, 2: try it (asks first) */
     int  mouse_deadzone;  /* right stick: how far to push before the pointer moves (of 32767) */
     int  mouse_speed;     /* right stick: pointer speed, percent */
 

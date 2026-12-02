@@ -14,9 +14,11 @@
 #include "gfx.h"
 #include "library.h"
 #include "launch.h"
+#include "gamecfg.h"
+#include "options.h"
 
 #define APP_NAME    "Amiga Xbox"
-#define APP_VERSION "0.2.8 test"
+#define APP_VERSION "0.3 test"
 
 #define SETTINGS_PATH "D:\\amiga-xbox.ini"
 #define LOG_PATH      "D:\\amiga-xbox.log"
@@ -123,7 +125,30 @@ static int pad_ports(char *out, size_t n)
 
 /* ------------------------------------------------------------ screens */
 
+static SDL_Window *win;
+static SDL_Surface *screen, *canvas;
+
+static void flip(void)
+{
+    SDL_BlitSurface(canvas, NULL, screen, NULL);
+    SDL_UpdateWindowSurface(win);
+}
+
 static int sel, top;
+
+/* the selected game's own options, read once per selection */
+static game_cfg_t sel_cfg;
+static int sel_cfg_for = -1;
+
+static const game_cfg_t *selected_cfg(void)
+{
+    if (!ngames) return NULL;
+    if (sel_cfg_for != sel) {
+        gamecfg_load(&games[sel], &sel_cfg);
+        sel_cfg_for = sel;
+    }
+    return &sel_cfg;
+}
 static bool show_request;
 static char req_lines[4][48];
 
@@ -223,7 +248,7 @@ static void draw_side(void)
         else               snprintf(line, sizeof line, "%s", game_type_name(g->type));
         gfx_text(x, y, line, COL_WHITE, cols * 8); y += 18;
         gfx_text(x, y, sz, COL_WHITE, cols * 8); y += 18;
-        if (launch_plan(g, &c, runs, sizeof runs, problem, sizeof problem))
+        if (launch_plan(g, selected_cfg(), &c, runs, sizeof runs, problem, sizeof problem))
             y += 18 * wrap_text(x, y, cols, 2, runs, COL_WHITE);
         else
             y += 18 * wrap_text(x, y, cols, 2, problem, COL_ORANGE);
@@ -265,7 +290,7 @@ static void draw_footer(void)
 {
     char ports[16], line[80];
     int n = pad_ports(ports, sizeof ports);
-    gfx_text(LIST_X0, 438, "A Start   Y Look again   Back+Start Exit", COL_WHITE, 0);
+    gfx_text(LIST_X0, 438, "A Start  X Options  Y Settings", COL_WHITE, 0);
     if (n) snprintf(line, sizeof line, "Pad: port %s", ports);
     else   snprintf(line, sizeof line, "No pad found");
     gfx_text(SIDE_X1 - gfx_text_width(line), 438, line, n ? COL_WHITE : COL_ORANGE, 0);
@@ -361,6 +386,330 @@ static void setup_video(void)
                vm.width, vm.height, vm.bpp, vm.refresh);
 }
 
+/* ------------------------------------------------------------ option screens */
+
+/* Kickstarts and hard drive images that can be picked in a choice row */
+static int kick_list[MAX_ROMS], nkick;
+static int hdf_list[256], nhdf;
+static const game_t *opt_game;          /* the game whose options are shown */
+static int opt_model = -1;              /* its model as currently chosen (-1 auto) */
+
+static void build_lists(void)
+{
+    nkick = 0;
+    for (int i = 0; i < nroms && nkick < MAX_ROMS; i++)
+        if (roms[i].known && !roms[i].encrypted && roms[i].ver > 0) kick_list[nkick++] = i;
+    nhdf = 0;
+    for (int i = 0; i < ngames && nhdf < 256; i++)
+        if (games[i].type == GAME_HARDDISK) hdf_list[nhdf++] = i;
+}
+
+static int kick_index(const char *file)
+{
+    for (int i = 0; i < nkick; i++)
+        if (!str_icmp(roms[kick_list[i]].file, file)) return i + 1;
+    return 0;
+}
+
+static int hdf_index(const char *path)
+{
+    for (int i = 0; i < nhdf; i++)
+        if (!str_icmp(games[hdf_list[i]].path, path)) return i + 1;
+    return 0;
+}
+
+enum {
+    S_MOUSE_SPEED = 1, S_DEADZONE, S_PICTURE, S_LINES, S_SHIFT, S_TV, S_KICK500, S_KICK1200, S_FLOPPY,
+    S_SOUND, S_RESCAN,
+    G_MODEL = 40, G_KICK, G_CPU, G_CHIP, G_SLOW, G_FAST, G_SCREEN, G_NTSC, G_DRIVES, G_JOY,
+    G_DH0, G_DH1, G_DH2, G_DH3, G_AUTO, G_START,
+};
+
+static const char *opt_name(const opt_t *o, int i, char *buf, size_t n)
+{
+    static const char *picture[] = {"Fit the whole picture", "Sharp (may cut edges)"};
+    static const char *tv[] = {"The console's own", "PAL 50 Hz (asks first)"};
+    static const char *floppy[] = {"Like a real drive", "2x faster", "4x faster", "8x faster"};
+    static const char *onoff[] = {"On", "Off"};
+    static const char *model[] = {"A500", "A1200"};
+    static const char *cpu[] = {"Normal", "2x faster", "4x faster"};
+    static const char *chip[] = {"512K", "1 MB", "2 MB"};
+    static const char *slow[] = {"None", "512K"};
+    static const char *fast[] = {"None", "1 MB", "2 MB", "4 MB", "8 MB"};
+    static const char *scr[] = {"Low res (games)", "High res (Workbench)"};
+    static const char *std[] = {"PAL 50 Hz", "NTSC 60 Hz"};
+    static const char *joy[] = {"Port 2 (normal)", "Port 1 (mouse port)"};
+    const game_t *g = opt_game;
+    int hd = g && g->type == GAME_HARDDISK;
+    int m = opt_model >= 0 ? opt_model : g ? launch_auto_model(g) : 0;
+    switch (o->id) {
+    case S_MOUSE_SPEED: snprintf(buf, n, "%d%%", i); return buf;
+    case S_DEADZONE:    snprintf(buf, n, "%d%% of a push", i * 100 / 32767); return buf;
+    case S_LINES:       snprintf(buf, n, "%d lines", i); return buf;
+    case S_SHIFT:
+        if (!i) return "middle";
+        snprintf(buf, n, "%s %d", i > 0 ? "up" : "down", i > 0 ? i : -i);
+        return buf;
+    case S_PICTURE: return picture[i];
+    case S_TV:      return tv[i];
+    case S_FLOPPY:  return floppy[i];
+    case S_SOUND:   return onoff[i];
+    case S_KICK500: case S_KICK1200: case G_KICK: {
+        if (i > 0) {
+            const rom_t *r = &roms[kick_list[i - 1]];
+            snprintf(buf, n, "%s  %s", r->desc, r->file);
+            return buf;
+        }
+        int km = o->id == S_KICK500 ? 0 : o->id == S_KICK1200 ? 1 : m;
+        const rom_t *r = o->id == G_KICK ? launch_auto_rom(km) : NULL;
+        if (o->id != G_KICK) {   /* Settings: automatic ignores the setting itself */
+            char keep[64];
+            char *setting = km == 0 ? settings.kick_a500 : settings.kick_a1200;
+            str_copy(keep, sizeof keep, setting);
+            setting[0] = 0;
+            r = launch_auto_rom(km);
+            str_copy(setting, 64, keep);
+        }
+        snprintf(buf, n, "Automatic (%s)", r ? r->desc : "none found");
+        return buf;
+    }
+    case G_MODEL:
+        if (!i) { snprintf(buf, n, "Automatic (%s)", model[launch_auto_model(g)]); return buf; }
+        return model[i - 1];
+    case G_CPU:
+        if (!i) { snprintf(buf, n, "Automatic (%s)", cpu[hd ? 1 : 0]); return buf; }
+        return cpu[i - 1];
+    case G_CHIP:
+        if (!i) { snprintf(buf, n, "Automatic (%s)", m == 1 ? "2 MB" : "512K"); return buf; }
+        return chip[i - 1];
+    case G_SLOW:
+        if (!i) { snprintf(buf, n, "Automatic (%s)", m == 1 ? "None" : "512K"); return buf; }
+        return slow[i - 1];
+    case G_FAST:
+        if (!i) { snprintf(buf, n, "Automatic (%s)", hd ? "8 MB" : "None"); return buf; }
+        return fast[i - 1];
+    case G_SCREEN:
+        if (!i) { snprintf(buf, n, "Automatic (%s)", hd ? "High res" : "Low res"); return buf; }
+        return scr[i - 1];
+    case G_NTSC:
+        if (!i) return "Automatic (PAL 50 Hz)";
+        return std[i - 1];
+    case G_DRIVES:
+        if (!i) { snprintf(buf, n, "Automatic (%d)", g && g->ndisks > 1 ? 2 : 1); return buf; }
+        snprintf(buf, n, "%d", i);
+        return buf;
+    case G_JOY: return joy[i];
+    case G_DH0: case G_DH1: case G_DH2: case G_DH3:
+        if (o->kind == OPT_TEXT) return "This game";
+        if (!i) return "None";
+        {
+            const char *path = games[hdf_list[i - 1]].path, *slash = strrchr(path, '\\');
+            return slash ? slash + 1 : path;
+        }
+    }
+    return "";
+}
+
+/* Runs an options window until B (returns -1) or an action row is chosen
+ * (returns its id). sel is kept between calls. */
+static int preview_once;                 /* PC preview: draw once and return */
+
+static int run_options(const char *title, opt_t *opts, int n, int *sel_io, void (*changed)(opt_t *o))
+{
+    int osel = *sel_io;
+    bool was_a = true, was_b = true;     /* the press that opened it doesn't count */
+    for (;;) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_CONTROLLERDEVICEADDED)   pad_added(e.cdevice.which);
+            if (e.type == SDL_CONTROLLERDEVICEREMOVED) pad_removed(e.cdevice.which);
+        }
+        SDL_GameControllerUpdate();
+        uint32_t now = SDL_GetTicks();
+        bool a = button_held(SDL_CONTROLLER_BUTTON_A);
+        bool b = button_held(SDL_CONTROLLER_BUTTON_B);
+        bool up = dir_pressed(IN_UP, now), down = dir_pressed(IN_DOWN, now);
+        bool left = dir_pressed(IN_LEFT, now), right = dir_pressed(IN_RIGHT, now);
+        if (up) osel = (osel + n - 1) % n;
+        if (down) osel = (osel + 1) % n;
+        if ((left || right) && options_change(&opts[osel], left ? -1 : 1) && changed) changed(&opts[osel]);
+        if (a && !was_a) {
+            if (opts[osel].kind == OPT_ACTION) { *sel_io = osel; return opts[osel].id; }
+            if (opts[osel].kind == OPT_CHOICE && options_change(&opts[osel], 1) && changed) changed(&opts[osel]);
+        }
+        if (b && !was_b) { *sel_io = osel; return -1; }
+        was_a = a;
+        was_b = b;
+
+        gfx_screen(BAR_Y, APP_NAME "  " APP_VERSION, video_info);
+        options_draw(title, opts, n, osel);
+        gfx_text(LIST_X0, 438, "Left/Right change   A choose   B save and close", COL_WHITE, 0);
+        flip();
+        if (preview_once) { *sel_io = osel; return -1; }
+        SDL_Delay(15);
+    }
+}
+
+#define CHOICE(id_, label_, count_, help_) {OPT_CHOICE, label_, help_, 0, count_, opt_name, 0, 0, 0, id_}
+#define SLIDER(id_, label_, min_, max_, step_, help_) {OPT_SLIDER, label_, help_, 0, 0, opt_name, min_, max_, step_, id_}
+#define ACTION(id_, label_, help_) {OPT_ACTION, label_, help_, 0, 0, NULL, 0, 0, 0, id_}
+
+static void settings_screen(void)
+{
+    build_lists();
+    opt_game = NULL;
+    opt_model = -1;
+    opt_t o[] = {
+        SLIDER(S_MOUSE_SPEED, "Mouse speed", 10, 400, 10, "How fast the right stick moves the pointer."),
+        SLIDER(S_DEADZONE, "Mouse dead zone", 1000, 24000, 500, "Raise it if the pointer moves on its own (stick drift)."),
+        CHOICE(S_PICTURE, "Picture", 2, "Sharp doubles every line exactly; fit shows all of a tall screen."),
+        SLIDER(S_LINES, "Picture height (fit)", 160, 240, 2, "Lower it if your TV cuts off the top and bottom."),
+        SLIDER(S_SHIFT, "Picture position (sharp)", -40, 40, 2, "Moves a sharp picture up or down."),
+        CHOICE(S_TV, "TV signal in games", 2, "PAL 50 Hz suits PAL games; the next game checks you can see it."),
+        CHOICE(S_KICK500, "A500 Kickstart", nkick + 1, "Used for A500 (floppy) games, unless a game has its own."),
+        CHOICE(S_KICK1200, "A1200 Kickstart", nkick + 1, "Used for AGA games and hard disk images (.hdf)."),
+        CHOICE(S_FLOPPY, "Floppy speed", 4, "Faster loading; a few games need a real drive's speed."),
+        CHOICE(S_SOUND, "Sound", 2, NULL),
+        ACTION(S_RESCAN, "Look for games and Kickstarts again", "Reads the game and ROM folders again."),
+    };
+    int n = sizeof o / sizeof o[0];
+    for (int i = 0; i < n; i++) {
+        switch (o[i].id) {
+        case S_MOUSE_SPEED: o[i].value = settings.mouse_speed; break;
+        case S_DEADZONE:    o[i].value = settings.mouse_deadzone / 500 * 500; break;
+        case S_PICTURE:     o[i].value = settings.picture_sharp ? 1 : 0; break;
+        case S_LINES:       o[i].value = settings.picture_lines; break;
+        case S_SHIFT:       o[i].value = settings.picture_shift; break;
+        case S_TV:          o[i].value = settings.video_pal ? 1 : 0; break;
+        case S_KICK500:     o[i].value = kick_index(settings.kick_a500); break;
+        case S_KICK1200:    o[i].value = kick_index(settings.kick_a1200); break;
+        case S_FLOPPY:      o[i].value = settings.floppy_speed >= 800 ? 3 : settings.floppy_speed >= 400 ? 2 :
+                                         settings.floppy_speed >= 200 ? 1 : 0; break;
+        case S_SOUND:       o[i].value = settings.sound_off ? 1 : 0; break;
+        }
+    }
+    int was_pal = settings.video_pal, osel = 0;
+    for (;;) {
+        int r = run_options("Settings", o, n, &osel, NULL);
+        for (int i = 0; i < n; i++) {
+            int v = o[i].value;
+            switch (o[i].id) {
+            case S_MOUSE_SPEED: settings.mouse_speed = v; break;
+            case S_DEADZONE:    settings.mouse_deadzone = v; break;
+            case S_PICTURE:     settings.picture_sharp = v; break;
+            case S_LINES:       settings.picture_lines = v; break;
+            case S_SHIFT:       settings.picture_shift = v; break;
+            case S_TV:          settings.video_pal = !v ? 0 : was_pal ? was_pal : 2; break;
+            case S_KICK500:     str_copy(settings.kick_a500, sizeof settings.kick_a500, v ? roms[kick_list[v - 1]].file : ""); break;
+            case S_KICK1200:    str_copy(settings.kick_a1200, sizeof settings.kick_a1200, v ? roms[kick_list[v - 1]].file : ""); break;
+            case S_FLOPPY:      settings.floppy_speed = 100 << v; break;
+            case S_SOUND:       settings.sound_off = v; break;
+            }
+        }
+        settings_save_all();
+        if (r != S_RESCAN) break;
+        library_scan_games();
+        library_scan_roms();
+        build_lists();
+        sel = top = 0;
+        sel_cfg_for = -1;
+        for (int i = 0; i < n; i++) {
+            if (o[i].id == S_KICK500)  { o[i].count = nkick + 1; o[i].value = kick_index(settings.kick_a500); }
+            if (o[i].id == S_KICK1200) { o[i].count = nkick + 1; o[i].value = kick_index(settings.kick_a1200); }
+        }
+    }
+}
+
+static void game_options_changed(opt_t *o)
+{
+    if (o->id == G_MODEL) opt_model = o->value - 1;
+}
+
+/* Returns true if the game should start now. */
+static bool game_options_screen(const game_t *g)
+{
+    build_lists();
+    game_cfg_t gc;
+    gamecfg_load(g, &gc);
+    opt_game = g;
+    opt_model = gc.model;
+    bool hd = g->type == GAME_HARDDISK;
+    opt_t o[] = {
+        CHOICE(G_MODEL, "Amiga", 3, "A500: 68000, ECS. A1200: 68020, AGA."),
+        CHOICE(G_KICK, "Kickstart", nkick + 1, "Which Kickstart ROM this game starts with."),
+        CHOICE(G_CPU, "CPU speed", 4, "Faster helps Workbench and 3D games; some old games break."),
+        CHOICE(G_CHIP, "Chip RAM", 4, "Graphics and sound memory."),
+        CHOICE(G_SLOW, "Slow RAM", 3, "The A500's 512K trapdoor expansion (only beside 512K chip)."),
+        CHOICE(G_FAST, "Fast RAM", 6, "Extra memory for Workbench and WHDLoad."),
+        CHOICE(G_SCREEN, "Screen", 3, "High res shows Workbench's 640-pixel screens in full."),
+        CHOICE(G_NTSC, "Amiga video", 3, "NTSC runs the Amiga at 60 Hz, for American games."),
+        CHOICE(G_DRIVES, "Floppy drives", 5, "Some games read their second disk from DF1:."),
+        CHOICE(G_JOY, "Pad plugged into", 2, "A few games read the joystick in port 1."),
+        CHOICE(G_DH0, "Hard drive DH0:", nhdf + 1, "Hard disk images (.hdf) from your game folders."),
+        CHOICE(G_DH1, "Hard drive DH1:", nhdf + 1, "Add a second drive, e.g. games for Workbench."),
+        CHOICE(G_DH2, "Hard drive DH2:", nhdf + 1, NULL),
+        CHOICE(G_DH3, "Hard drive DH3:", nhdf + 1, NULL),
+        ACTION(G_AUTO, "Set everything back to automatic", NULL),
+        ACTION(G_START, "Start the game", NULL),
+    };
+    int n = sizeof o / sizeof o[0];
+    for (int i = 0; i < n; i++) {
+        switch (o[i].id) {
+        case G_MODEL:  o[i].value = gc.model + 1; break;
+        case G_KICK:   o[i].value = kick_index(gc.kick); break;
+        case G_CPU:    o[i].value = gc.cpu_speed + 1; break;
+        case G_CHIP:   o[i].value = gc.chip_kb == 512 ? 1 : gc.chip_kb == 1024 ? 2 : gc.chip_kb == 2048 ? 3 : 0; break;
+        case G_SLOW:   o[i].value = gc.slow_kb == 0 ? 1 : gc.slow_kb == 512 ? 2 : 0; break;
+        case G_FAST:   o[i].value = gc.fast_mb == GC_AUTO ? 0 : gc.fast_mb == 0 ? 1 : gc.fast_mb == 1 ? 2 :
+                                    gc.fast_mb == 2 ? 3 : gc.fast_mb == 4 ? 4 : 5; break;
+        case G_SCREEN: o[i].value = gc.hires + 1; break;
+        case G_NTSC:   o[i].value = gc.ntsc + 1; break;
+        case G_DRIVES: o[i].value = gc.drives == GC_AUTO ? 0 : gc.drives; break;
+        case G_JOY:    o[i].value = gc.joy_port ? 1 : 0; break;
+        case G_DH0: case G_DH1: case G_DH2: case G_DH3:
+            o[i].value = hdf_index(gc.hd[o[i].id - G_DH0]);
+            if (o[i].id == G_DH0 && hd) { o[i].kind = OPT_TEXT; o[i].help = "A hard disk game is always DH0:."; }
+            break;
+        }
+    }
+    char title[112];
+    snprintf(title, sizeof title, "Options: %s", g->name);
+    int osel = 0, r;
+    for (;;) {
+        r = run_options(title, o, n, &osel, game_options_changed);
+        if (r != G_AUTO) break;
+        for (int i = 0; i < n; i++) if (o[i].kind == OPT_CHOICE) o[i].value = 0;
+        opt_model = -1;
+    }
+    static const int fast_mb[] = {GC_AUTO, 0, 1, 2, 4, 8};
+    static const int chip_kb[] = {GC_AUTO, 512, 1024, 2048};
+    static const int slow_kb[] = {GC_AUTO, 0, 512};
+    gamecfg_defaults(&gc);
+    for (int i = 0; i < n; i++) {
+        int v = o[i].value;
+        switch (o[i].id) {
+        case G_MODEL:  gc.model = v - 1; break;
+        case G_KICK:   str_copy(gc.kick, sizeof gc.kick, v ? roms[kick_list[v - 1]].file : ""); break;
+        case G_CPU:    gc.cpu_speed = v - 1; break;
+        case G_CHIP:   gc.chip_kb = chip_kb[v]; break;
+        case G_SLOW:   gc.slow_kb = slow_kb[v]; break;
+        case G_FAST:   gc.fast_mb = fast_mb[v]; break;
+        case G_SCREEN: gc.hires = v - 1; break;
+        case G_NTSC:   gc.ntsc = v - 1; break;
+        case G_DRIVES: gc.drives = v ? v : GC_AUTO; break;
+        case G_JOY:    gc.joy_port = v; break;
+        case G_DH0: case G_DH1: case G_DH2: case G_DH3:
+            if (o[i].kind == OPT_CHOICE && v) str_copy(gc.hd[o[i].id - G_DH0], MAX_PATH, games[hdf_list[v - 1]].path);
+            break;
+        }
+    }
+    gamecfg_save(g, &gc);
+    sel_cfg_for = -1;
+    opt_game = NULL;
+    opt_model = -1;
+    return r == G_START;
+}
+
 /* ------------------------------------------------------------ main */
 
 static void move_sel(int delta)
@@ -393,11 +742,11 @@ int main(void)
         log_printf("SDL_Init failed: %s", SDL_GetError());
         return 1;
     }
-    SDL_Window *win = SDL_CreateWindow(APP_NAME, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
-                                       SCREEN_W, SCREEN_H, SDL_WINDOW_SHOWN);
-    SDL_Surface *screen = win ? SDL_GetWindowSurface(win) : NULL;
-    SDL_Surface *canvas = SDL_CreateRGBSurfaceWithFormatFrom(gfx_fb, SCREEN_W, SCREEN_H, 32, SCREEN_W * 4,
-                                                             SDL_PIXELFORMAT_ARGB8888);
+    win = SDL_CreateWindow(APP_NAME, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+                           SCREEN_W, SCREEN_H, SDL_WINDOW_SHOWN);
+    screen = win ? SDL_GetWindowSurface(win) : NULL;
+    canvas = SDL_CreateRGBSurfaceWithFormatFrom(gfx_fb, SCREEN_W, SCREEN_H, 32, SCREEN_W * 4,
+                                                SDL_PIXELFORMAT_ARGB8888);
     if (!screen || !canvas) {
         log_printf("video setup failed: %s", SDL_GetError());
         return 1;
@@ -407,7 +756,7 @@ int main(void)
     rescan();
 
     bool running = true, dirty = true;
-    bool was_a = false, was_b = false, was_y = false;
+    bool was_a = false, was_b = false, was_x = false, was_y = false;
     uint32_t exit_hold = 0;
 
     while (running) {
@@ -422,6 +771,7 @@ int main(void)
 
         bool a = button_held(SDL_CONTROLLER_BUTTON_A) || button_held(SDL_CONTROLLER_BUTTON_START);
         bool b = button_held(SDL_CONTROLLER_BUTTON_B);
+        bool x = button_held(SDL_CONTROLLER_BUTTON_X);
         bool y = button_held(SDL_CONTROLLER_BUTTON_Y);
 
         /* Back + Start held for half a second: back to the dashboard */
@@ -440,10 +790,19 @@ int main(void)
             if (dir_pressed(IN_DOWN, now))  { move_sel(1); dirty = true; }
             if (dir_pressed(IN_LEFT, now) || dir_pressed(IN_PGUP, now))  { move_sel(-LIST_ROWS); dirty = true; }
             if (dir_pressed(IN_RIGHT, now) || dir_pressed(IN_PGDN, now)) { move_sel(LIST_ROWS); dirty = true; }
-            if (a && !was_a && ngames) {
+            bool start = a && !was_a && ngames;
+            if (x && !was_x && ngames) {
+                start = game_options_screen(&games[sel]);
+                dirty = true;
+            }
+            if (y && !was_y) {
+                settings_screen();
+                dirty = true;
+            }
+            if (start) {
                 emu_config c;
                 char runs[48], problem[48];
-                if (launch_plan(&games[sel], &c, runs, sizeof runs, problem, sizeof problem)) {
+                if (launch_plan(&games[sel], selected_cfg(), &c, runs, sizeof runs, problem, sizeof problem)) {
                     log_printf("start: %s (%s)", games[sel].path, runs);
                     emu_run(&c);                   /* only comes back if the core stops */
                     log_printf("emulator stopped");
@@ -455,14 +814,16 @@ int main(void)
                 }
                 dirty = true;
             }
-            if (y && !was_y) { rescan(); dirty = true; }
         }
-        was_a = a; was_b = b; was_y = y;
+        /* screens opened above may have been left with the button still held */
+        was_a = button_held(SDL_CONTROLLER_BUTTON_A) || button_held(SDL_CONTROLLER_BUTTON_START);
+        was_b = button_held(SDL_CONTROLLER_BUTTON_B);
+        was_x = button_held(SDL_CONTROLLER_BUTTON_X);
+        was_y = button_held(SDL_CONTROLLER_BUTTON_Y);
 
         if (dirty) {
             draw_all();
-            SDL_BlitSurface(canvas, NULL, screen, NULL);
-            SDL_UpdateWindowSurface(win);
+            flip();
             dirty = false;
         }
         SDL_Delay(15);

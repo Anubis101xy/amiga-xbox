@@ -102,9 +102,9 @@ static void set_floppies(void)
     for (int i = 0; i < 4; i++) slot[i][0] = 0;
     /* A multi-disk game gets a second drive with its next disk in it:
      * many games read disk 2 from DF1: without asking. */
-    mainMenu_drives = cfg.ndisks > 1 ? 2 : 1;
+    mainMenu_drives = cfg.drives >= 1 && cfg.drives <= 4 ? cfg.drives : cfg.ndisks > 1 ? 2 : 1;
     if (cfg.ndisks > 0) strcpy(uae4all_image_file0, cfg.disks[cur_disk]);
-    if (cfg.ndisks > 1) strcpy(uae4all_image_file1, cfg.disks[(cur_disk + 1) % cfg.ndisks]);
+    if (cfg.ndisks > 1 && mainMenu_drives > 1) strcpy(uae4all_image_file1, cfg.disks[(cur_disk + 1) % cfg.ndisks]);
     for (int i = 0; i < 4; i++) strcpy(prefs_df[i], slot[i]);
 }
 
@@ -123,6 +123,10 @@ void SetDefaultMenuSettings(int general)
         prefs_chipmem_size = 0x80000;           /* 512K chip */
         prefs_bogomem_size = 0x80000;           /* + 512K slow, like a trapdoor expansion */
     }
+    if (cfg.chip_kb == 512 || cfg.chip_kb == 1024 || cfg.chip_kb == 2048) prefs_chipmem_size = cfg.chip_kb * 1024;
+    if (cfg.slow_kb == 0 || cfg.slow_kb == 512) prefs_bogomem_size = cfg.slow_kb * 1024;
+    if (prefs_chipmem_size > 0x80000) prefs_bogomem_size = 0;   /* slow RAM only fits beside 512K chip */
+    mainMenu_floppyspeed = cfg.floppy_speed >= 100 ? cfg.floppy_speed : 100;
     int fast = cfg.fast_mb;
     changed_prefs.fastmem_size = fast >= 8 ? 0x800000 : fast >= 4 ? 0x400000 : fast >= 2 ? 0x200000 : fast >= 1 ? 0x100000 : 0;
     changed_prefs.immediate_blits = false;
@@ -151,6 +155,9 @@ void SetDefaultMenuSettings(int general)
              cfg.machine == MACHINE_A1200 ? "A1200 (68020, AGA)" : "A500 (68000, ECS)", romfile,
              prefs_chipmem_size / 1024, prefs_bogomem_size / 1024, (unsigned)changed_prefs.fastmem_size / 1024,
              1 << cfg.cpu_speed, cfg.ntsc ? "NTSC" : "PAL", cfg.hires ? "hires" : "lores");
+    plat_log("machine: %d floppy drive(s) at %d%%, pad in port %d, mouse speed %d%%, dead zone %d%s",
+             mainMenu_drives, mainMenu_floppyspeed, cfg.joy_port ? 1 : 2, cfg.mouse_speed, cfg.mouse_deadzone,
+             cfg.no_sound ? ", no sound" : "");
     for (int i = 0; i < cfg.ndisks; i++) plat_log("disk %d: %s", i + 1, cfg.disks[i]);
 }
 
@@ -195,7 +202,7 @@ void graphics_leave(void)
 void switch_to_hw_sdl(int first_time)
 {
     (void)first_time;
-    plat_video_start(cfg.video_pal);
+    plat_video_start(cfg.video_pal == 1);
     graphics_init();
     plat_log("core set up, starting the Amiga");
 }
@@ -283,10 +290,18 @@ static const uint16_t *view_pixels(void)
     return (const uint16_t *)((const uint8_t *)prSDLScreen->pixels + view_top * prSDLScreen->pitch);
 }
 
+static void switch_tv_signal(int pal);
+static unsigned long frames_shown;
+
 static void present(void)
 {
     update_view();
     plat_present(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch, tv_lines());
+    /* PAL 50 Hz chosen in the Settings screen: try it a second in, and ask */
+    if (cfg.video_pal == 2 && frames_shown >= 50) {
+        osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
+        switch_tv_signal(1);
+    }
 }
 
 void black_screen_now(void)
@@ -298,7 +313,6 @@ void black_screen_now(void)
 
 static unsigned long next_synctime;
 static bool timing_reset = true;
-static unsigned long frames_shown;
 
 /* Called by the core when a frame has been drawn: wait for its time slot,
  * then show it. Same pacing as the core's original SDL code. */
@@ -350,7 +364,10 @@ void read_joystick(int nr, unsigned int *dir, int *button)
     /* nr 0 is the Amiga joystick port (port 2 on the case), nr 1 the mouse port */
     *dir = 0;
     *button = 0;
-    const plat_pad *p = nr == 0 ? &pads[0] : &pads[1];
+    /* the first pad goes in port 2 (joystick), or port 1 if the game's
+     * options say so; a second pad takes the other port */
+    int first = cfg.joy_port ? 1 : 0;
+    const plat_pad *p = nr == first ? &pads[0] : &pads[1];
     if (!p->connected) return;
     const int dead = 12000;
     int left = (p->buttons & PAD_LEFT) || p->lx < -dead;
@@ -518,6 +535,7 @@ static void switch_tv_signal(int pal)
         if (!(pads[0].buttons & PAD_A)) held = 0;
         else if (!held) {
             if (cfg.save_setting) cfg.save_setting("video", "pal50");
+            cfg.video_pal = 1;
             plat_log("tv: PAL 50 Hz kept");
             return;
         }
@@ -525,17 +543,20 @@ static void switch_tv_signal(int pal)
     }
     plat_log("tv: PAL 50 Hz not confirmed, going back");
     plat_video_set_pal(was);
+    if (cfg.video_pal == 2 && cfg.save_setting) cfg.save_setting("video", "own");   /* tried from Settings */
+    cfg.video_pal = was;
 }
 
 static void ingame_menu(void)
 {
-    enum { M_RESUME, M_DISK, M_SCREEN, M_TV, M_RESET, M_QUIT, M_COUNT };
+    enum { M_RESUME, M_DISK, M_MOUSE, M_SCREEN, M_TV, M_RESET, M_QUIT, M_COUNT };
     int sel = 0;
     pause_sound();
     if (!view_h) update_view();
     osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
 
     uint32_t prev = pads[0].buttons, held_since = 0;
+    int mouse_changed = 0;
     for (;;) {
         char disk_line[64];
         if (cfg.ndisks > 1) {
@@ -551,8 +572,14 @@ static void ingame_menu(void)
                       screen_shift > 0 ? screen_shift : -screen_shift);
         const char *tv_line = !plat_video_pal_possible() ? "TV signal: console's own"
                             : plat_video_is_pal() ? "TV signal: PAL 50 Hz" : "TV signal: console's own";
-        const char *items[M_COUNT] = {"Back to the game", disk_line, screen_line, tv_line, "Reset the Amiga",
-                                      "Quit to the game list"};
+        /* mouse speed as a slider: 10-400%, ten steps of the bar */
+        char mouse_line[48], bar[11];
+        int fill = (cfg.mouse_speed - 10) * 10 / 390;
+        for (int i = 0; i < 10; i++) bar[i] = i < fill ? '=' : '-';
+        bar[10] = 0;
+        snprintf(mouse_line, sizeof mouse_line, "Mouse speed <%s> %d%%", bar, cfg.mouse_speed);
+        const char *items[M_COUNT] = {"Back to the game", disk_line, mouse_line, screen_line, tv_line,
+                                      "Reset the Amiga", "Quit to the game list"};
         osd_draw_menu(cfg.name, items, M_COUNT, sel, "A choose   B back");
         plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch(), tv_lines());
 
@@ -566,11 +593,18 @@ static void ingame_menu(void)
         if (lx > 16000) b |= PAD_RIGHT;
         uint32_t pressed = b & ~prev;
         uint64_t now = plat_time_us();
-        if (b & (PAD_UP | PAD_DOWN)) {               /* key repeat while held */
-            if (!(prev & (PAD_UP | PAD_DOWN))) held_since = (uint32_t)(now / 1000);
-            else if ((uint32_t)(now / 1000) - held_since > 350) { pressed |= b & (PAD_UP | PAD_DOWN); held_since += 90; }
+        const uint32_t rep = PAD_UP | PAD_DOWN | (sel == M_MOUSE ? PAD_LEFT | PAD_RIGHT : 0);
+        if (b & rep) {                               /* key repeat while held */
+            if (!(prev & rep)) held_since = (uint32_t)(now / 1000);
+            else if ((uint32_t)(now / 1000) - held_since > 350) { pressed |= b & rep; held_since += 90; }
         }
         prev = b;
+        if (sel == M_MOUSE && (pressed & (PAD_LEFT | PAD_RIGHT))) {
+            cfg.mouse_speed += (pressed & PAD_RIGHT) ? 10 : -10;
+            if (cfg.mouse_speed < 10) cfg.mouse_speed = 10;
+            if (cfg.mouse_speed > 400) cfg.mouse_speed = 400;
+            mouse_changed = 1;
+        }
         if (sel == M_SCREEN && screen_sharp && (pressed & (PAD_LEFT | PAD_RIGHT))) {
             /* move the sharp picture: left = up, right = down */
             screen_shift += (pressed & PAD_LEFT) ? 4 : -4;
@@ -602,8 +636,22 @@ static void ingame_menu(void)
                 continue;                    /* back to the menu, in the new mode */
             }
             if (sel == M_RESET) { uae_reset(); break; }
-            if (sel == M_QUIT) { plat_log("quit"); plat_video_stop(); plat_back_to_menu(); }
+            if (sel == M_QUIT) {
+                if (mouse_changed && cfg.save_setting) {
+                    char v[16];
+                    snprintf(v, sizeof v, "%d", cfg.mouse_speed);
+                    cfg.save_setting("mouse_speed", v);
+                }
+                plat_log("quit");
+                plat_video_stop();
+                plat_back_to_menu();
+            }
         }
+    }
+    if (mouse_changed && cfg.save_setting) {
+        char v[16];
+        snprintf(v, sizeof v, "%d", cfg.mouse_speed);
+        cfg.save_setting("mouse_speed", v);
     }
     /* wait for buttons to be let go so they don't reach the game */
     while (plat_read_pads(pads) && (pads[0].buttons & (PAD_A | PAD_B | PAD_START))) plat_sleep_us(10000);
