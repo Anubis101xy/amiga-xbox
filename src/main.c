@@ -18,7 +18,7 @@
 #include "options.h"
 
 #define APP_NAME    "Amiga Xbox"
-#define APP_VERSION "0.3 test"
+#define APP_VERSION "0.3.1 test"
 
 #define SETTINGS_PATH "D:\\amiga-xbox.ini"
 #define LOG_PATH      "D:\\amiga-xbox.log"
@@ -733,6 +733,9 @@ int main(void)
 {
     log_open(LOG_PATH);
     log_printf("%s %s", APP_NAME, APP_VERSION);
+#ifdef NXDK
+    log_printf("xbe: %.*s", XeImageFileName->Length, XeImageFileName->Buffer);
+#endif
 
     mount_drives();
     settings_load(SETTINGS_PATH);

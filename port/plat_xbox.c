@@ -206,9 +206,17 @@ void plat_sleep_us(uint32_t us)
 void plat_back_to_menu(void)
 {
     plat_video_stop();
-    log_printf("emu: back to the game list");
+    /* Relaunch this XBE by its full device path: "D:\default.xbe" goes to
+     * the kernel as \??\D:, a link that only exists while this program runs,
+     * and if the kernel can't follow it the console reboots to the dashboard. */
+    char path[MAX_PATH];
+    int n = XeImageFileName->Length < sizeof path - 1 ? XeImageFileName->Length : (int)sizeof path - 1;
+    memcpy(path, XeImageFileName->Buffer, n);
+    path[n] = 0;
+    log_printf("emu: back to the game list (%s)", path);
     log_close();
-    XLaunchXBE("D:\\default.xbe");
+    if (n && !memcmp(path, "\\Device\\", 8)) XLaunchXBE(path);
+    XLaunchXBE("D:\\default.xbe");     /* only gets here if that didn't work */
     XReboot();
 }
 
