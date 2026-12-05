@@ -16,9 +16,11 @@
 #include "launch.h"
 #include "gamecfg.h"
 #include "options.h"
+#include "picture.h"
+#include "lists.h"
 
 #define APP_NAME    "Amiga Xbox"
-#define APP_VERSION "0.4 test"
+#define APP_VERSION "0.5 test"
 
 #define SETTINGS_PATH "D:\\amiga-xbox.ini"
 #define LOG_PATH      "D:\\amiga-xbox.log"
@@ -134,7 +136,25 @@ static void flip(void)
     SDL_UpdateWindowSurface(win);
 }
 
-static int sel, top;
+static int sel, top;                    /* in view[] */
+
+/* What the list shows: every game, the favourites, or the recently played
+ * (Black switches). view[] holds indexes into games[]. */
+enum { VIEW_ALL, VIEW_FAV, VIEW_RECENT, VIEW_COUNT };
+static int view_mode;
+static int view[MAX_GAMES], nview;
+
+static void build_view(void)
+{
+    if (view_mode == VIEW_FAV) nview = lists_favourites(view, MAX_GAMES);
+    else if (view_mode == VIEW_RECENT) nview = lists_recent(view, MAX_GAMES);
+    else for (nview = 0; nview < ngames; nview++) view[nview] = nview;
+    if (sel >= nview) sel = nview ? nview - 1 : 0;
+    if (top > sel) top = sel;
+}
+
+/* the selected game's index in games[], or -1 */
+static int cur_game(void) { return nview ? view[sel] : -1; }
 
 /* the selected game's own options, read once per selection */
 static game_cfg_t sel_cfg;
@@ -142,12 +162,43 @@ static int sel_cfg_for = -1;
 
 static const game_cfg_t *selected_cfg(void)
 {
-    if (!ngames) return NULL;
-    if (sel_cfg_for != sel) {
-        gamecfg_load(&games[sel], &sel_cfg);
-        sel_cfg_for = sel;
+    if (cur_game() < 0) return NULL;
+    if (sel_cfg_for != cur_game()) {
+        gamecfg_load(&games[cur_game()], &sel_cfg);
+        sel_cfg_for = cur_game();
     }
     return &sel_cfg;
+}
+
+/* the selected game's picture, loaded once the selection has stayed put
+ * for a moment (so scrolling stays quick) */
+#define PIC_BOX_W 180
+#define PIC_BOX_H 156
+static picture_t pic;
+static int pic_for = -1;                 /* game it was looked for, -1 none yet */
+static uint32_t pic_due;
+
+static void picture_update(uint32_t now, bool *dirty)
+{
+    int g = cur_game();
+    if (g == pic_for || now < pic_due) return;
+    char path[MAX_PATH];
+    pic.w = pic.h = 0;
+    if (g >= 0 && picture_find(&games[g], path, sizeof path) && !picture_load(path, &pic, PIC_BOX_W, PIC_BOX_H))
+        log_printf("picture: can't read %s", path);
+    pic_for = g;
+    *dirty = true;
+}
+
+/* a big letter over the list for a moment after jumping to it */
+static char jump_letter[2];
+static uint32_t jump_until;
+
+static char letter_of(int game)
+{
+    char c = games[game].name[0];
+    if (c >= 'a' && c <= 'z') c -= 32;
+    return c >= 'A' && c <= 'Z' ? c : '#';
 }
 static bool show_request;
 static char req_lines[4][48];
@@ -194,10 +245,23 @@ static int wrap_text(int x, int y, int cols, int max_lines, const char *s, uint3
 static void draw_list(void)
 {
     char title[48];
-    snprintf(title, sizeof title, "Games (%d)", ngames);
+    static const char *const names[VIEW_COUNT] = {"Games", "Favourites", "Recently played"};
+    snprintf(title, sizeof title, "%s (%d)", names[view_mode], nview);
     gfx_window(LIST_X0, LIST_Y0, LIST_X1, LIST_Y1, title, true, true);
     int ix0 = LIST_X0 + 8, iy0 = LIST_Y0 + 24, iw = LIST_X1 - LIST_X0 - 16;
 
+    if (ngames && !nview) {
+        int y = iy0 + 8;
+        if (view_mode == VIEW_FAV) {
+            gfx_text(ix0, y, "No favourites yet.", COL_WHITE, iw); y += 36;
+            gfx_text(ix0, y, "In the full list, White makes", COL_WHITE, iw); y += 18;
+            gfx_text(ix0, y, "the selected game a favourite.", COL_WHITE, iw); y += 36;
+        } else {
+            gfx_text(ix0, y, "Nothing played yet.", COL_WHITE, iw); y += 36;
+        }
+        gfx_text(ix0, y, "Black: back to all the games.", COL_WHITE, iw);
+        return;
+    }
     if (!ngames) {
         int y = iy0 + 8;
         gfx_text(ix0, y, "No games found.", COL_WHITE, iw); y += 36;
@@ -212,19 +276,30 @@ static void draw_list(void)
         gfx_text(ix0, y, d, COL_WHITE, iw);
         return;
     }
-    for (int r = 0; r < LIST_ROWS && top + r < ngames; r++) {
-        int i = top + r, y = iy0 + r * ROW_H;
+    for (int r = 0; r < LIST_ROWS && top + r < nview; r++) {
+        int i = top + r, g = view[i], y = iy0 + r * ROW_H;
         bool is_sel = i == sel;
         if (is_sel) gfx_fill(LIST_X0 + 4, y, LIST_X1 - LIST_X0 - 7 - 14, ROW_H, COL_ORANGE);
-        gfx_text(ix0, y + 1, games[i].name, is_sel ? COL_BLACK : COL_WHITE, iw - 16);
+        if (lists_is_fav(g)) {                  /* a small diamond */
+            uint32_t c = is_sel ? COL_BLACK : COL_ORANGE;
+            for (int k = 0; k < 4; k++) gfx_fill(ix0 + 3 - k, y + 5 + k, 1 + 2 * k, 1, c);
+            for (int k = 0; k < 3; k++) gfx_fill(ix0 + 1 + k, y + 9 + k, 5 - 2 * k, 1, c);
+        }
+        gfx_text(ix0 + 12, y + 1, games[g].name, is_sel ? COL_BLACK : COL_WHITE, iw - 28);
+    }
+    if (jump_letter[0]) {                       /* the letter just jumped to */
+        int bw = 8 * 4 + 32, bh = 16 * 4 + 24, bx0 = (LIST_X0 + LIST_X1) / 2 - bw / 2, by = (LIST_Y0 + LIST_Y1) / 2 - bh / 2;
+        gfx_fill(bx0, by, bw, bh, COL_WHITE);
+        gfx_fill(bx0 + 3, by + 3, bw - 6, bh - 6, COL_BLUE);
+        gfx_text_big(bx0 + 16, by + 12, jump_letter, COL_WHITE, 4);
     }
     /* scroll bar */
     int bx = LIST_X1 - 16, by0 = iy0, bh = LIST_ROWS * ROW_H;
     gfx_fill(bx, by0, 10, bh, COL_WHITE);
-    if (ngames > LIST_ROWS) {
-        int kh = bh * LIST_ROWS / ngames;
+    if (nview > LIST_ROWS) {
+        int kh = bh * LIST_ROWS / nview;
         if (kh < 12) kh = 12;
-        int ky = by0 + (bh - kh) * top / (ngames - LIST_ROWS);
+        int ky = by0 + (bh - kh) * top / (nview - LIST_ROWS);
         gfx_fill(bx + 2, ky, 6, kh, COL_BLUE);
     } else {
         gfx_fill(bx + 2, by0, 6, bh, COL_BLUE);
@@ -237,8 +312,8 @@ static void draw_side(void)
     int y0 = LIST_Y0, y1 = 232;
     gfx_window(SIDE_X0, y0, SIDE_X1, y1, "Selected", false, false);
     int x = SIDE_X0 + 8, cols = (SIDE_X1 - SIDE_X0 - 16) / 8, y = y0 + 26;
-    if (ngames) {
-        const game_t *g = &games[sel];
+    if (cur_game() >= 0) {
+        const game_t *g = &games[cur_game()];
         int n = wrap_text(x, y, cols, 4, g->name, COL_ORANGE);
         y += n * 18 + 8;
         char sz[24], line[64], runs[48], problem[48];
@@ -259,14 +334,31 @@ static void draw_side(void)
         wrap_text(x, y, cols, (y1 - 8 - y) / 18, folder, COL_WHITE);
     }
 
-    /* Kickstarts */
+    /* the game's picture - or the Kickstarts while one is missing */
     y0 = 244; y1 = LIST_Y1;
-    gfx_window(SIDE_X0, y0, SIDE_X1, y1, "Kickstarts", false, false);
-    y = y0 + 26;
     struct { int ver; const char *model; const char *label; } need[] = {
         {34, NULL, "1.3  (A500 games)"},
         {40, "A1200", "3.x  A1200 (AGA)"},
     };
+    bool all_kicks = true;
+    for (size_t k = 0; k < sizeof need / sizeof need[0]; k++)
+        if (!library_have_kick(need[k].ver, need[k].model) &&
+            !(need[k].ver == 40 && (library_have_kick(47, "A1200") || library_have_kick(39, "A1200"))))
+            all_kicks = false;
+    if (all_kicks && cur_game() >= 0) {
+        gfx_window(SIDE_X0, y0, SIDE_X1, y1, "Picture", false, false);
+        int bx0 = SIDE_X0 + 4, bx1 = SIDE_X1 - 4, by0 = y0 + 20, by1 = y1 - 4;
+        if (pic_for == cur_game() && pic.w) {
+            gfx_blit((bx0 + bx1 - pic.w) / 2, (by0 + by1 - pic.h) / 2, pic.px, pic.w, pic.h);
+        } else if (pic_for == cur_game()) {
+            y = y0 + 30;
+            y += 18 * wrap_text(x, y, cols, 2, "Shown after you play it.", COL_WHITE) + 10;
+            wrap_text(x, y, cols, 5, "Box art: a .png or .jpg named like the game, next to it or in the boxart folder.", COL_WHITE);
+        }
+        return;
+    }
+    gfx_window(SIDE_X0, y0, SIDE_X1, y1, "Kickstarts", false, false);
+    y = y0 + 26;
     for (size_t k = 0; k < sizeof need / sizeof need[0]; k++) {
         bool ok = library_have_kick(need[k].ver, need[k].model);
         if (need[k].ver == 40) ok = ok || library_have_kick(47, "A1200") || library_have_kick(39, "A1200");
@@ -290,7 +382,7 @@ static void draw_footer(void)
 {
     char ports[16], line[80];
     int n = pad_ports(ports, sizeof ports);
-    gfx_text(LIST_X0, 438, "A Start  X Options  Y Settings", COL_WHITE, 0);
+    gfx_text(LIST_X0, 438, "A Start  X Options  Y Settings  White Fav  Black List", COL_WHITE, 0);
     if (n) snprintf(line, sizeof line, "Pad: port %s", ports);
     else   snprintf(line, sizeof line, "No pad found");
     gfx_text(SIDE_X1 - gfx_text_width(line), 438, line, n ? COL_WHITE : COL_ORANGE, 0);
@@ -301,7 +393,7 @@ static void draw_request(void)
     int x0 = 104, x1 = 536, y0 = 150, y1 = 330;
     gfx_window(x0, y0, x1, y1, "Amiga Xbox Request", false, false);
     int x = x0 + 16, y = y0 + 32, cols = (x1 - x0 - 32) / 8;
-    y += 18 * wrap_text(x, y, cols, 2, ngames ? games[sel].name : "", COL_ORANGE) + 10;
+    y += 18 * wrap_text(x, y, cols, 2, cur_game() >= 0 ? games[cur_game()].name : "", COL_ORANGE) + 10;
     for (int i = 0; i < 3; i++, y += 18) gfx_text(x, y, req_lines[i], COL_WHITE, cols * 8);
     gfx_button((x0 + x1) / 2 - 40, y1 - 40, (x0 + x1) / 2 + 40, y1 - 14, "OK", true);
 }
@@ -627,9 +719,11 @@ static void settings_screen(void)
         if (r != S_RESCAN) break;
         library_scan_games();
         library_scan_roms();
+        lists_load();
         build_lists();
         sel = top = 0;
-        sel_cfg_for = -1;
+        build_view();
+        sel_cfg_for = pic_for = -1;
         for (int i = 0; i < n; i++) {
             if (o[i].id == S_KICK500)  { o[i].count = nkick + 1; o[i].value = kick_index(settings.kick_a500); }
             if (o[i].id == S_KICK1200) { o[i].count = nkick + 1; o[i].value = kick_index(settings.kick_a1200); }
@@ -748,19 +842,48 @@ static bool game_options_screen(const game_t *g)
 
 static void move_sel(int delta)
 {
-    if (!ngames) return;
+    if (!nview) return;
     sel += delta;
     if (sel < 0) sel = 0;
-    if (sel >= ngames) sel = ngames - 1;
+    if (sel >= nview) sel = nview - 1;
     if (sel < top) top = sel;
     if (sel >= top + LIST_ROWS) top = sel - LIST_ROWS + 1;
+}
+
+/* Right: the first game of the next letter. Left: the first game of this
+ * letter, or of the one before if already there. */
+static void jump_to_letter(int dir, uint32_t now)
+{
+    if (!nview) return;
+    int i = sel;
+    char here = letter_of(view[sel]);
+    if (dir > 0) {
+        while (i < nview - 1 && letter_of(view[i]) == here) i++;
+    } else {
+        if (i > 0 && letter_of(view[i - 1]) == here) {
+            while (i > 0 && letter_of(view[i - 1]) == here) i--;
+        } else if (i > 0) {
+            char prev = letter_of(view[i - 1]);
+            while (i > 0 && letter_of(view[i - 1]) == prev) i--;
+        }
+    }
+    move_sel(i - sel);
+    /* the jumped-to game near the top of the list */
+    top = sel - 2 < 0 ? 0 : sel - 2;
+    if (top > nview - LIST_ROWS) top = nview - LIST_ROWS > 0 ? nview - LIST_ROWS : 0;
+    if (sel < top) top = sel;
+    jump_letter[0] = letter_of(view[sel]);
+    jump_until = now + 700;
 }
 
 static void rescan(void)
 {
     library_scan_games();
     library_scan_roms();
+    lists_load();
     sel = top = 0;
+    build_view();
+    sel_cfg_for = pic_for = -1;
 }
 
 int main(void)
@@ -793,7 +916,7 @@ int main(void)
     rescan();
 
     bool running = true, dirty = true;
-    bool was_a = false, was_b = false, was_x = false, was_y = false;
+    bool was_a = false, was_b = false, was_x = false, was_y = false, was_white = false, was_black = false;
     uint32_t exit_hold = 0;
 
     while (running) {
@@ -810,6 +933,8 @@ int main(void)
         bool b = button_held(SDL_CONTROLLER_BUTTON_B);
         bool x = button_held(SDL_CONTROLLER_BUTTON_X);
         bool y = button_held(SDL_CONTROLLER_BUTTON_Y);
+        bool white = button_held(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+        bool black = button_held(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
 
         /* Back + Start held for half a second: back to the dashboard */
         if (button_held(SDL_CONTROLLER_BUTTON_BACK) && button_held(SDL_CONTROLLER_BUTTON_START)) {
@@ -823,13 +948,39 @@ int main(void)
         if (show_request) {
             if ((a && !was_a) || (b && !was_b)) { show_request = false; dirty = true; }
         } else {
+            int before = cur_game();
             if (dir_pressed(IN_UP, now))    { move_sel(-1); dirty = true; }
             if (dir_pressed(IN_DOWN, now))  { move_sel(1); dirty = true; }
-            if (dir_pressed(IN_LEFT, now) || dir_pressed(IN_PGUP, now))  { move_sel(-LIST_ROWS); dirty = true; }
-            if (dir_pressed(IN_RIGHT, now) || dir_pressed(IN_PGDN, now)) { move_sel(LIST_ROWS); dirty = true; }
-            bool start = a && !was_a && ngames;
-            if (x && !was_x && ngames) {
-                start = game_options_screen(&games[sel]);
+            if (dir_pressed(IN_PGUP, now))  { move_sel(-LIST_ROWS); dirty = true; }
+            if (dir_pressed(IN_PGDN, now))  { move_sel(LIST_ROWS); dirty = true; }
+            /* left/right: by letter (recently played: by page) */
+            if (dir_pressed(IN_LEFT, now)) {
+                if (view_mode == VIEW_RECENT) move_sel(-LIST_ROWS); else jump_to_letter(-1, now);
+                dirty = true;
+            }
+            if (dir_pressed(IN_RIGHT, now)) {
+                if (view_mode == VIEW_RECENT) move_sel(LIST_ROWS); else jump_to_letter(1, now);
+                dirty = true;
+            }
+            if (white && !was_white && cur_game() >= 0) {
+                bool on = lists_toggle_fav(cur_game());
+                log_printf("favourite: %s %s", games[cur_game()].name, on ? "added" : "removed");
+                if (view_mode == VIEW_FAV) build_view();
+                dirty = true;
+            }
+            if (black && !was_black) {
+                int g = cur_game();
+                view_mode = (view_mode + 1) % VIEW_COUNT;
+                sel = top = 0;
+                build_view();
+                for (int i = 0; i < nview; i++)          /* stay on the same game if it's there */
+                    if (view[i] == g) { move_sel(i); break; }
+                dirty = true;
+            }
+            if (cur_game() != before) pic_due = now + 250;
+            bool start = a && !was_a && cur_game() >= 0;
+            if (x && !was_x && cur_game() >= 0) {
+                start = game_options_screen(&games[cur_game()]);
                 dirty = true;
             }
             if (y && !was_y) {
@@ -839,14 +990,16 @@ int main(void)
             if (start) {
                 emu_config c;
                 char runs[48], problem[48];
-                if (launch_plan(&games[sel], selected_cfg(), &c, runs, sizeof runs, problem, sizeof problem)) {
-                    log_printf("start: %s (%s)", games[sel].path, runs);
+                const game_t *g = &games[cur_game()];
+                if (launch_plan(g, selected_cfg(), &c, runs, sizeof runs, problem, sizeof problem)) {
+                    log_printf("start: %s (%s)", g->path, runs);
+                    lists_played(cur_game());
                     emu_run(&c);                   /* only comes back if the core stops */
                     log_printf("emulator stopped");
                     log_close();
                     XLaunchXBE("D:\\default.xbe");
                 } else {
-                    log_printf("start: %s - %s", games[sel].path, problem);
+                    log_printf("start: %s - %s", g->path, problem);
                     request("This can't start yet:", problem, NULL);
                 }
                 dirty = true;
@@ -857,6 +1010,11 @@ int main(void)
         was_b = button_held(SDL_CONTROLLER_BUTTON_B);
         was_x = button_held(SDL_CONTROLLER_BUTTON_X);
         was_y = button_held(SDL_CONTROLLER_BUTTON_Y);
+        was_white = white;
+        was_black = black;
+
+        picture_update(now, &dirty);
+        if (jump_letter[0] && now >= jump_until) { jump_letter[0] = 0; dirty = true; }
 
         if (dirty) {
             draw_all();

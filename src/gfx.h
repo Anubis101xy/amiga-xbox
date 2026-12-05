@@ -19,6 +19,10 @@ void gfx_fill(int x, int y, int w, int h, uint32_t col);
  * (max_w <= 0: no limit). Returns the width drawn. */
 int  gfx_text(int x, int y, const char *s, uint32_t col, int max_w);
 int  gfx_text_width(const char *s);
+/* Text drawn scale times bigger; returns the width. */
+int  gfx_text_big(int x, int y, const char *s, uint32_t col, int scale);
+/* Copies w x h ARGB pixels to x, y. */
+void gfx_blit(int x, int y, const uint32_t *px, int w, int h);
 /* Text centred between x0 and x1 */
 void gfx_text_centred(int x0, int x1, int y, const char *s, uint32_t col);
 

@@ -46,6 +46,32 @@ int gfx_text(int x, int y, const char *s, uint32_t col, int max_w)
     return x - x0;
 }
 
+int gfx_text_big(int x, int y, const char *s, uint32_t col, int scale)
+{
+    int x0 = x;
+    for (; *s; s++, x += FONT_W * scale) {
+        unsigned c = (unsigned char)*s;
+        if (c < FONT_FIRST) c = '?';
+        const uint8_t *g = font_topaz[c - FONT_FIRST];
+        for (int row = 0; row < FONT_H; row++)
+            for (int b = 0; b < FONT_W; b++)
+                if (g[row] & (0x80 >> b)) gfx_fill(x + b * scale, y + row * scale, scale, scale, col);
+    }
+    return x - x0;
+}
+
+void gfx_blit(int x, int y, const uint32_t *px, int w, int h)
+{
+    for (int j = 0; j < h; j++) {
+        int py = y + j;
+        if (py < 0 || py >= SCREEN_H) continue;
+        for (int i = 0; i < w; i++) {
+            int qx = x + i;
+            if (qx >= 0 && qx < SCREEN_W) gfx_fb[py * SCREEN_W + qx] = px[j * w + i];
+        }
+    }
+}
+
 void gfx_text_centred(int x0, int x1, int y, const char *s, uint32_t col)
 {
     int w = gfx_text_width(s);

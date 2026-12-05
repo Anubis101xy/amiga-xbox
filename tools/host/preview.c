@@ -1,5 +1,6 @@
 /* Renders the stage 1 menu to a PPM image on the host, using the real
- * drawing and scanning code. usage: preview GAMES_DIR ROM_DIR OUT.ppm [request] */
+ * drawing and scanning code. usage: preview GAMES_DIR ROM_DIR OUT.ppm [request]
+ * env: SEL=n, VIEW=0/1/2 (all/favourites/recent), JUMP=1/-1, SCREEN=settings/options */
 #include "../../port/emu.h"
 void emu_run(const emu_config *c) { (void)c; }
 #define main app_main
@@ -15,8 +16,12 @@ int main(int argc, char **argv)
     settings.floppy_speed = 100;
     pads[0] = &host_pad;
     rescan();
+    if (getenv("VIEW")) { view_mode = atoi(getenv("VIEW")); build_view(); }
     move_sel(getenv("SEL") ? atoi(getenv("SEL")) : 3);
+    if (getenv("JUMP")) jump_to_letter(atoi(getenv("JUMP")), 0);
     show_request = argc > 4 && !getenv("SCREEN");
+    bool dirty = false;
+    picture_update(1000, &dirty);
     draw_all();
     if (getenv("SCREEN")) {             /* settings or options, drawn once */
         preview_once = 1;

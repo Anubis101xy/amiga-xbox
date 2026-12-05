@@ -1,4 +1,4 @@
-Amiga Xbox - test build 0.4
+Amiga Xbox - test build 0.5
 
 An Amiga emulator for the original Xbox (in progress).
 https://github.com/Anubis101xy/amiga-xbox
@@ -35,12 +35,23 @@ Sandbox
   it on for that game. sandbox_dir= in the ini puts it somewhere else.
 
 Menu controls
-  D-pad / left stick   move        L / R triggers   page up / down
+  Up / down            move        L / R triggers   page up / down
+  Left / right         previous / next letter (Recently played: page)
   A                    start       X                this game's options
   Y                    settings (mouse, picture, TV, Kickstarts, floppy
                        speed, sound, look for games again)
+  White                make the selected game a favourite (or not)
+  Black                list: all games / favourites / recently played
   Back + Start (hold)  back to the dashboard
   In Options and Settings: left/right change a value, B saves and closes.
+
+Pictures in the game list
+  The Picture box shows the game's box art if there is a .png, .jpg or .bmp
+  with the game's name next to it (Lotus.adf -> Lotus.png; a set of disks
+  uses the name shown in the list) or in a 'boxart' folder next to
+  default.xbe. Otherwise it shows the screen you were on when you last quit
+  the game. (While a Kickstart is missing the box lists the Kickstarts.)
+  Favourites are kept in favourites.txt, recently played in recent.txt.
 
 Game controls
   D-pad / left stick   joystick         A  fire      B  second fire

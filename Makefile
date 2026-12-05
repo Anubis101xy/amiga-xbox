@@ -5,7 +5,7 @@ NXDK_CXX = y
 
 # Launcher menu
 MENU_SRCS = $(CURDIR)/src/main.c $(CURDIR)/src/gfx.c $(CURDIR)/src/library.c $(CURDIR)/src/util.c \
-            $(CURDIR)/src/gamecfg.c $(CURDIR)/src/options.c \
+            $(CURDIR)/src/gamecfg.c $(CURDIR)/src/options.c $(CURDIR)/src/picture.c $(CURDIR)/src/lists.c \
             $(CURDIR)/src/launch.c
 
 # Glue between the menu, the Xbox and the emulator core
