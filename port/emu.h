@@ -45,6 +45,10 @@ typedef struct {
     int  mouse_speed;     /* right stick: pointer speed, percent */
     int  trace;           /* 1: log the first emulator traps and hard disk reads */
 
+    /* A folder on the Xbox shown in the Amiga as a drive ("" = none) */
+    char shared_dir[EMU_PATH];
+    char shared_name[32];  /* its volume name, e.g. "Sandbox" */
+
     /* Saves a setting in amiga-xbox.ini (NULL in the PC test build) */
     void (*save_setting)(const char *key, const char *value);
 

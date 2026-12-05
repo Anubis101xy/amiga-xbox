@@ -2,6 +2,7 @@
  * Files go through the C library (pdclib) or the Xbox's Win32-style API. */
 #include "compat.h"
 #include <windows.h>
+#include <errno.h>
 #include <timezoneapi.h>
 #include <ctype.h>
 #include <stdarg.h>
@@ -29,10 +30,28 @@ int strncasecmp(const char *a, const char *b, size_t n)
 
 /* ------------------------------------------------------------ files by name */
 
+/* errno from the last Windows error: the core turns errno into AmigaDOS
+ * errors ("object not found", "directory not empty"...) for folder drives */
+static int fail(void)
+{
+    switch (GetLastError()) {
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:  errno = ENOENT; break;
+    case ERROR_ALREADY_EXISTS:
+    case ERROR_FILE_EXISTS:     errno = EEXIST; break;
+    case ERROR_DIR_NOT_EMPTY:   errno = ENOTEMPTY; break;
+    case ERROR_DISK_FULL:       errno = ENOSPC; break;
+    case ERROR_ACCESS_DENIED:
+    case ERROR_SHARING_VIOLATION: errno = EACCES; break;
+    default:                    errno = EIO; break;
+    }
+    return -1;
+}
+
 int stat(const char *path, struct stat *st)
 {
     WIN32_FILE_ATTRIBUTE_DATA a;
-    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &a)) return -1;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &a)) return fail();
     memset(st, 0, sizeof *st);
     st->st_mode = (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? (S_IFDIR | 0755) : (S_IFREG | 0644);
     if (a.dwFileAttributes & FILE_ATTRIBUTE_READONLY) st->st_mode &= ~0222;
@@ -44,11 +63,11 @@ int stat(const char *path, struct stat *st)
     return 0;
 }
 
-int mkdir(const char *path, mode_t mode) { (void)mode; return CreateDirectoryA(path, NULL) ? 0 : -1; }
+int mkdir(const char *path, mode_t mode) { (void)mode; return CreateDirectoryA(path, NULL) ? 0 : fail(); }
 int chmod(const char *path, mode_t mode) { (void)path; (void)mode; return 0; }
-int unlink(const char *path) { return DeleteFileA(path) ? 0 : -1; }
-int rmdir(const char *path) { return RemoveDirectoryA(path) ? 0 : -1; }
-int access(const char *path, int mode) { (void)mode; return GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES ? -1 : 0; }
+int unlink(const char *path) { return DeleteFileA(path) ? 0 : fail(); }
+int rmdir(const char *path) { return RemoveDirectoryA(path) ? 0 : fail(); }
+int access(const char *path, int mode) { (void)mode; return GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES ? fail() : 0; }
 char *getcwd(char *buf, size_t size) { if (size < 3) return NULL; strcpy(buf, "D:"); return buf; }
 int chdir(const char *path) { (void)path; return 0; }
 int utime(const char *path, const struct utimbuf *t) { (void)path; (void)t; return 0; }
@@ -117,8 +136,11 @@ int open(const char *path, int flags, ...)
     for (int i = 3; i < MAX_FDS; i++) {
         if (fds[i]) continue;
         fds[i] = fopen(path, mode);
-        return fds[i] ? i : -1;
+        if (fds[i]) return i;
+        errno = GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES ? ENOENT : EACCES;
+        return -1;
     }
+    errno = EMFILE;
     return -1;
 }
 
@@ -179,7 +201,7 @@ DIR *opendir(const char *path)
     d->h = FindFirstFileA(d->pattern, &d->fd);
     if (d->h == INVALID_HANDLE_VALUE) {
         /* an empty folder still opens */
-        if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) { free(d); return NULL; }
+        if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) { free(d); fail(); return NULL; }
         d->have = 0;
     } else {
         d->have = 1;

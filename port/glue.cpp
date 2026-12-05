@@ -34,6 +34,7 @@
 
 #include "emu.h"
 #include "plat.h"
+#include "screen.h"
 #include "osd.h"
 
 extern void real_main(int argc, char **argv);
@@ -95,6 +96,16 @@ void reset_hdConf(void)
         plat_log("hd%d: %s, %ld bytes, %d surfaces%s%s", i, path[i], size, surfaces, err ? " - " : "", err ? err : "");
         if (!err) mounted_units++;
     }
+    /* a folder as a drive (the core's directory file system), after the
+     * hard drives so it never becomes the boot drive */
+    if (cfg.shared_dir[0] && mounted_units < 4) {
+        static char dir[EMU_PATH], name[32];
+        strcpy(dir, cfg.shared_dir);
+        strcpy(name, cfg.shared_name[0] ? cfg.shared_name : "Sandbox");
+        char *err = add_filesys_unit(currprefs.mountinfo, name, dir, 0, 0, 0, 0, 0);
+        plat_log("folder: %s as %s:%s%s", dir, name, err ? " - " : "", err ? err : "");
+        if (!err) mounted_units++;
+    }
 }
 
 static void set_floppies(void)
@@ -141,6 +152,7 @@ void SetDefaultMenuSettings(int general)
     screen_sharp = cfg.picture_sharp;
     screen_lines = cfg.picture_lines >= 160 && cfg.picture_lines <= 240 ? cfg.picture_lines : 228;
     screen_shift = cfg.picture_shift;
+    screen_set_offset(screen_sharp ? 0 : screen_shift);   /* fit: moves the picture in its border */
     if (cfg.mouse_deadzone < 1000 || cfg.mouse_deadzone > 24000) cfg.mouse_deadzone = 8000;
     if (cfg.mouse_speed < 10 || cfg.mouse_speed > 400) cfg.mouse_speed = 100;
     rest_known = 0;
@@ -549,16 +561,33 @@ static void switch_tv_signal(int pal)
     cfg.video_pal = was;
 }
 
+static void save_menu_settings(int mouse_changed, int picture_changed)
+{
+    if (!cfg.save_setting) return;
+    char v[16];
+    if (mouse_changed) {
+        snprintf(v, sizeof v, "%d", cfg.mouse_speed);
+        cfg.save_setting("mouse_speed", v);
+    }
+    if (picture_changed) {
+        cfg.save_setting("picture", screen_sharp ? "sharp" : "fit");
+        snprintf(v, sizeof v, "%d", screen_shift);
+        cfg.save_setting("picture_shift", v);
+        snprintf(v, sizeof v, "%d", screen_lines);
+        cfg.save_setting("picture_lines", v);
+    }
+}
+
 static void ingame_menu(void)
 {
-    enum { M_RESUME, M_DISK, M_MOUSE, M_SCREEN, M_TV, M_RESET, M_QUIT, M_COUNT };
+    enum { M_RESUME, M_DISK, M_MOUSE, M_SCREEN, M_SIZE, M_TV, M_RESET, M_QUIT, M_COUNT };
     int sel = 0;
     pause_sound();
     if (!view_h) update_view();
     osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
 
     uint32_t prev = pads[0].buttons, held_since = 0;
-    int mouse_changed = 0;
+    int mouse_changed = 0, picture_changed = 0;
     for (;;) {
         char disk_line[64];
         if (cfg.ndisks > 1) {
@@ -567,11 +596,13 @@ static void ingame_menu(void)
         } else {
             snprintf(disk_line, sizeof disk_line, cfg.ndisks ? "Only one disk" : "No floppy disk");
         }
-        char screen_line[48];
-        if (!screen_sharp) snprintf(screen_line, sizeof screen_line, "Picture: fit to screen");
-        else if (!screen_shift) snprintf(screen_line, sizeof screen_line, "Picture: sharp  <up  down>");
-        else snprintf(screen_line, sizeof screen_line, "Picture: sharp, %s %d <up down>", screen_shift > 0 ? "up" : "down",
-                      screen_shift > 0 ? screen_shift : -screen_shift);
+        char screen_line[48], size_line[48];
+        const char *mode = screen_sharp ? "sharp" : "fit";
+        if (!screen_shift) snprintf(screen_line, sizeof screen_line, "Picture: %s  <up  down>", mode);
+        else snprintf(screen_line, sizeof screen_line, "Picture: %s, %s %d <up down>", mode,
+                      screen_shift > 0 ? "up" : "down", screen_shift > 0 ? screen_shift : -screen_shift);
+        if (screen_sharp) snprintf(size_line, sizeof size_line, "Picture height: 240 (sharp)");
+        else snprintf(size_line, sizeof size_line, "Picture height  <- +>  %d", screen_lines);
         const char *tv_line = !plat_video_pal_possible() ? "TV signal: console's own"
                             : plat_video_is_pal() ? "TV signal: PAL 50 Hz" : "TV signal: console's own";
         /* mouse speed as a slider: 10-400%, ten steps of the bar */
@@ -580,8 +611,8 @@ static void ingame_menu(void)
         for (int i = 0; i < 10; i++) bar[i] = i < fill ? '=' : '-';
         bar[10] = 0;
         snprintf(mouse_line, sizeof mouse_line, "Mouse speed <%s> %d%%", bar, cfg.mouse_speed);
-        const char *items[M_COUNT] = {"Back to the game", disk_line, mouse_line, screen_line, tv_line,
-                                      "Reset the Amiga", "Quit to the game list"};
+        const char *items[M_COUNT] = {"Back to the game", disk_line, mouse_line, screen_line, size_line,
+                                      tv_line, "Reset the Amiga", "Quit to the game list"};
         osd_draw_menu(cfg.name, items, M_COUNT, sel, "A choose   B back");
         plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch(), tv_lines());
 
@@ -595,7 +626,8 @@ static void ingame_menu(void)
         if (lx > 16000) b |= PAD_RIGHT;
         uint32_t pressed = b & ~prev;
         uint64_t now = plat_time_us();
-        const uint32_t rep = PAD_UP | PAD_DOWN | (sel == M_MOUSE ? PAD_LEFT | PAD_RIGHT : 0);
+        const uint32_t rep = PAD_UP | PAD_DOWN |
+                             (sel == M_MOUSE || sel == M_SCREEN || sel == M_SIZE ? PAD_LEFT | PAD_RIGHT : 0);
         if (b & rep) {                               /* key repeat while held */
             if (!(prev & rep)) held_since = (uint32_t)(now / 1000);
             else if ((uint32_t)(now / 1000) - held_since > 350) { pressed |= b & rep; held_since += 90; }
@@ -607,18 +639,29 @@ static void ingame_menu(void)
             if (cfg.mouse_speed > 400) cfg.mouse_speed = 400;
             mouse_changed = 1;
         }
-        if (sel == M_SCREEN && screen_sharp && (pressed & (PAD_LEFT | PAD_RIGHT))) {
-            /* move the sharp picture: left = up, right = down */
-            screen_shift += (pressed & PAD_LEFT) ? 4 : -4;
-            if (screen_shift > 40) screen_shift = 40;
-            if (screen_shift < -40) screen_shift = -40;
+        if (sel == M_SCREEN && (pressed & (PAD_LEFT | PAD_RIGHT))) {
+            /* move the picture: left = up, right = down (sharp: which lines
+             * are cut; fit: where it sits in its border) */
+            int lim = screen_sharp ? 40 : (240 - screen_lines) / 2;
+            screen_shift += (pressed & PAD_LEFT) ? 2 : -2;
+            if (screen_shift > lim) screen_shift = lim;
+            if (screen_shift < -lim) screen_shift = -lim;
+            screen_set_offset(screen_sharp ? 0 : screen_shift);
             set_view(view_raw0, view_raw1);
             osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
-            if (cfg.save_setting) {
-                char v[16];
-                snprintf(v, sizeof v, "%d", screen_shift);
-                cfg.save_setting("picture_shift", v);
-            }
+            picture_changed = 1;
+        }
+        if (sel == M_SIZE && !screen_sharp && (pressed & (PAD_LEFT | PAD_RIGHT))) {
+            screen_lines += (pressed & PAD_RIGHT) ? 2 : -2;
+            if (screen_lines < 160) screen_lines = 160;
+            if (screen_lines > 240) screen_lines = 240;
+            int lim = (240 - screen_lines) / 2;   /* less room to move a bigger picture */
+            if (screen_shift > lim) screen_shift = lim;
+            if (screen_shift < -lim) screen_shift = -lim;
+            screen_set_offset(screen_shift);
+            set_view(view_raw0, view_raw1);
+            osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
+            picture_changed = 1;
         }
         if (pressed & PAD_UP)   sel = (sel + M_COUNT - 1) % M_COUNT;
         if (pressed & PAD_DOWN) sel = (sel + 1) % M_COUNT;
@@ -628,9 +671,11 @@ static void ingame_menu(void)
             if (sel == M_DISK && cfg.ndisks > 1) { insert_disk(cur_disk + 1); break; }
             if (sel == M_SCREEN) {
                 screen_sharp = !screen_sharp;
+                screen_shift = 0;
+                screen_set_offset(0);
+                picture_changed = 1;
                 view_h = 0;                  /* frame the picture again */
                 plat_log("picture: %s", screen_sharp ? "sharp" : "fit");
-                if (cfg.save_setting) cfg.save_setting("picture", screen_sharp ? "sharp" : "fit");
                 break;
             }
             if (sel == M_TV && plat_video_pal_possible()) {
@@ -639,22 +684,14 @@ static void ingame_menu(void)
             }
             if (sel == M_RESET) { uae_reset(); break; }
             if (sel == M_QUIT) {
-                if (mouse_changed && cfg.save_setting) {
-                    char v[16];
-                    snprintf(v, sizeof v, "%d", cfg.mouse_speed);
-                    cfg.save_setting("mouse_speed", v);
-                }
+                save_menu_settings(mouse_changed, picture_changed);
                 plat_log("quit");
                 plat_video_stop();
                 plat_back_to_menu();
             }
         }
     }
-    if (mouse_changed && cfg.save_setting) {
-        char v[16];
-        snprintf(v, sizeof v, "%d", cfg.mouse_speed);
-        cfg.save_setting("mouse_speed", v);
-    }
+    save_menu_settings(mouse_changed, picture_changed);
     /* wait for buttons to be let go so they don't reach the game */
     while (plat_read_pads(pads) && (pads[0].buttons & (PAD_A | PAD_B | PAD_START))) plat_sleep_us(10000);
     prev_buttons = pads[0].buttons;

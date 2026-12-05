@@ -1,4 +1,4 @@
-Amiga Xbox - test build 0.3.2
+Amiga Xbox - test build 0.3.3
 
 An Amiga emulator for the original Xbox (in progress).
 https://github.com/Anubis101xy/amiga-xbox
@@ -27,6 +27,13 @@ Hard drives
   e.g. on Workbench32 set DH1: to your WHDLoad games .hdf and both drives
   show on the Workbench. Up to four drives, DH0: boots.
 
+Sandbox
+  The folder 'sandbox' in your ADF folder (made the first time) shows on the
+  Workbench as the drive Sandbox:. Copy files into it over FTP and use them
+  on the Amiga, or save from the Amiga and take them off the Xbox. On for
+  hard disk games; Settings (Y) turns it off, a game's Options (X) can turn
+  it on for that game. sandbox_dir= in the ini puts it somewhere else.
+
 Menu controls
   D-pad / left stick   move        L / R triggers   page up / down
   A                    start       X                this game's options
@@ -39,8 +46,9 @@ Game controls
   D-pad / left stick   joystick         A  fire      B  second fire
   Right stick          mouse            R trigger  left click   L trigger  right click
   X  Space   Y  Return   Back  Esc   Black  F1   White  F2
-  Start                game menu: insert next disk, mouse speed (left/right),
-                       picture fit/sharp, TV signal (PAL 50 Hz), reset, quit
+  Start                game menu: insert next disk, mouse speed, picture
+                       fit/sharp and its position, picture height (fit), TV
+                       signal (PAL 50 Hz), reset, quit. Left/right change.
 
 Settings
   amiga-xbox.ini next to default.xbe: games_dir= (up to 8), rom_dir=, refresh=

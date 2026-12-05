@@ -16,6 +16,7 @@ typedef struct {
     int  ntsc;             /* GC_AUTO, 0 PAL, 1 NTSC */
     int  drives;           /* GC_AUTO, 1-4 floppy drives */
     int  joy_port;         /* 0: pad in joystick port (port 2), 1: mouse port (port 1) */
+    int  sandbox;          /* GC_AUTO (hard disk games), 0 off, 1 on */
     char hd[4][MAX_PATH];  /* extra hard drive images, "" = none (hd[0] unused for .hdf games) */
 } game_cfg_t;
 

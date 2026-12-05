@@ -49,12 +49,16 @@ typedef struct {
     int  floppy_speed;          /* floppy_speed= 100 (real), 200, 400, 800 */
     int  sound_off;             /* sound=off */
     int  trace;                 /* trace=on: detailed start-up log */
+    int  sandbox_off;           /* sandbox=off */
+    char sandbox_dir[MAX_PATH]; /* sandbox_dir=, "" = 'sandbox' in the ADF folder */
 } settings_t;
 
 /* Sets key=value in amiga-xbox.ini, replacing the key's line or adding one. */
 void settings_save_value(const char *key, const char *value);
 /* Saves every setting the Settings screen can change. */
 void settings_save_all(void);
+/* The folder shown in the Amiga as Sandbox: (made if missing), or NULL. */
+const char *library_sandbox_dir(void);
 /* The ROM with this file name, or NULL. */
 const rom_t *library_rom_by_file(const char *file);
 

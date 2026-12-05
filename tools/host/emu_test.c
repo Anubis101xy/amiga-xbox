@@ -30,6 +30,7 @@ int main(int argc, char **argv)
     c.no_sound = getenv("AMIGA_NOSOUND") != NULL;
     if (getenv("AMIGA_CPU_SPEED")) c.cpu_speed = atoi(getenv("AMIGA_CPU_SPEED"));
     if (getenv("AMIGA_HIRES")) c.hires = atoi(getenv("AMIGA_HIRES"));
+    if (getenv("AMIGA_DIR")) { strncpy(c.shared_dir, getenv("AMIGA_DIR"), EMU_PATH - 1); strcpy(c.shared_name, "Sandbox"); }
     c.picture_lines = getenv("AMIGA_LINES") ? atoi(getenv("AMIGA_LINES")) : 228;
     c.picture_sharp = getenv("AMIGA_SHARP") != NULL;
     c.picture_shift = getenv("AMIGA_SHIFT") ? atoi(getenv("AMIGA_SHIFT")) : 0;

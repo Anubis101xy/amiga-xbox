@@ -18,7 +18,7 @@
 #include "options.h"
 
 #define APP_NAME    "Amiga Xbox"
-#define APP_VERSION "0.3.2 test"
+#define APP_VERSION "0.3.3 test"
 
 #define SETTINGS_PATH "D:\\amiga-xbox.ini"
 #define LOG_PATH      "D:\\amiga-xbox.log"
@@ -420,9 +420,9 @@ static int hdf_index(const char *path)
 
 enum {
     S_MOUSE_SPEED = 1, S_DEADZONE, S_PICTURE, S_LINES, S_SHIFT, S_TV, S_KICK500, S_KICK1200, S_FLOPPY,
-    S_SOUND, S_RESCAN,
+    S_SOUND, S_SANDBOX, S_RESCAN,
     G_MODEL = 40, G_KICK, G_CPU, G_CHIP, G_SLOW, G_FAST, G_SCREEN, G_NTSC, G_DRIVES, G_JOY,
-    G_DH0, G_DH1, G_DH2, G_DH3, G_AUTO, G_START,
+    G_DH0, G_DH1, G_DH2, G_DH3, G_SANDBOX, G_AUTO, G_START,
 };
 
 static const char *opt_name(const opt_t *o, int i, char *buf, size_t n)
@@ -454,6 +454,12 @@ static const char *opt_name(const opt_t *o, int i, char *buf, size_t n)
     case S_TV:      return tv[i];
     case S_FLOPPY:  return floppy[i];
     case S_SOUND:   return onoff[i];
+    case S_SANDBOX: return i ? "Off" : "On (hard disk games)";
+    case G_SANDBOX: {
+        static const char *sb[] = {"Off", "On"};
+        if (!i) { snprintf(buf, n, "Automatic (%s)", hd && !settings.sandbox_off ? "On" : "Off"); return buf; }
+        return sb[i - 1];
+    }
     case S_KICK500: case S_KICK1200: case G_KICK: {
         if (i > 0) {
             const rom_t *r = &roms[kick_list[i - 1]];
@@ -557,6 +563,10 @@ static int run_options(const char *title, opt_t *opts, int n, int *sel_io, void 
 static void settings_screen(void)
 {
     build_lists();
+    /* where the Sandbox: drive's folder is, shown as its help line */
+    static char sandbox_help[96];
+    const char *sb = library_sandbox_dir();
+    snprintf(sandbox_help, sizeof sandbox_help, "Shows on the Workbench as Sandbox: - %s", sb ? sb : "no games folder");
     opt_game = NULL;
     opt_model = -1;
     opt_t o[] = {
@@ -564,12 +574,13 @@ static void settings_screen(void)
         SLIDER(S_DEADZONE, "Mouse dead zone", 1000, 24000, 500, "Raise it if the pointer moves on its own (stick drift)."),
         CHOICE(S_PICTURE, "Picture", 2, "Sharp doubles every line exactly; fit shows all of a tall screen."),
         SLIDER(S_LINES, "Picture height (fit)", 160, 240, 2, "Lower it if your TV cuts off the top and bottom."),
-        SLIDER(S_SHIFT, "Picture position (sharp)", -40, 40, 2, "Moves a sharp picture up or down."),
+        SLIDER(S_SHIFT, "Picture position", -40, 40, 2, "Moves the picture up or down (also live in a game's Start menu)."),
         CHOICE(S_TV, "TV signal in games", 2, "PAL 50 Hz suits PAL games; the next game checks you can see it."),
         CHOICE(S_KICK500, "A500 Kickstart", nkick + 1, "Used for A500 (floppy) games, unless a game has its own."),
         CHOICE(S_KICK1200, "A1200 Kickstart", nkick + 1, "Used for AGA games and hard disk images (.hdf)."),
         CHOICE(S_FLOPPY, "Floppy speed", 4, "Faster loading; a few games need a real drive's speed."),
         CHOICE(S_SOUND, "Sound", 2, NULL),
+        CHOICE(S_SANDBOX, "Sandbox folder", 2, sandbox_help),
         ACTION(S_RESCAN, "Look for games and Kickstarts again", "Reads the game and ROM folders again."),
     };
     int n = sizeof o / sizeof o[0];
@@ -586,6 +597,7 @@ static void settings_screen(void)
         case S_FLOPPY:      o[i].value = settings.floppy_speed >= 800 ? 3 : settings.floppy_speed >= 400 ? 2 :
                                          settings.floppy_speed >= 200 ? 1 : 0; break;
         case S_SOUND:       o[i].value = settings.sound_off ? 1 : 0; break;
+        case S_SANDBOX:     o[i].value = settings.sandbox_off ? 1 : 0; break;
         }
     }
     int was_pal = settings.video_pal, osel = 0;
@@ -604,6 +616,7 @@ static void settings_screen(void)
             case S_KICK1200:    str_copy(settings.kick_a1200, sizeof settings.kick_a1200, v ? roms[kick_list[v - 1]].file : ""); break;
             case S_FLOPPY:      settings.floppy_speed = 100 << v; break;
             case S_SOUND:       settings.sound_off = v; break;
+            case S_SANDBOX:     settings.sandbox_off = v; break;
             }
         }
         settings_save_all();
@@ -656,6 +669,7 @@ static bool game_options_screen(const game_t *g)
         CHOICE(G_DH1, "Hard drive DH1:", nhdf + 1, "Add a second drive, e.g. games for Workbench."),
         CHOICE(G_DH2, "Hard drive DH2:", nhdf + 1, NULL),
         CHOICE(G_DH3, "Hard drive DH3:", nhdf + 1, NULL),
+        CHOICE(G_SANDBOX, "Sandbox folder", 3, "The Xbox folder shown in the Amiga as Sandbox: (see Settings)."),
         ACTION(G_AUTO, "Set everything back to automatic", NULL),
         ACTION(G_START, "Start the game", NULL),
     };
@@ -673,6 +687,7 @@ static bool game_options_screen(const game_t *g)
         case G_NTSC:   o[i].value = gc.ntsc + 1; break;
         case G_DRIVES: o[i].value = gc.drives == GC_AUTO ? 0 : gc.drives; break;
         case G_JOY:    o[i].value = gc.joy_port ? 1 : 0; break;
+        case G_SANDBOX: o[i].value = gc.sandbox + 1; break;
         case G_DH0: case G_DH1: case G_DH2: case G_DH3:
             o[i].value = hdf_index(gc.hd[o[i].id - G_DH0]);
             if (o[i].id == G_DH0 && hd) { o[i].kind = OPT_TEXT; o[i].help = "A hard disk game is always DH0:."; }
@@ -705,6 +720,7 @@ static bool game_options_screen(const game_t *g)
         case G_NTSC:   gc.ntsc = v - 1; break;
         case G_DRIVES: gc.drives = v ? v : GC_AUTO; break;
         case G_JOY:    gc.joy_port = v; break;
+        case G_SANDBOX: gc.sandbox = v - 1; break;
         case G_DH0: case G_DH1: case G_DH2: case G_DH3:
             if (o[i].kind == OPT_CHOICE && v) str_copy(gc.hd[o[i].id - G_DH0], MAX_PATH, games[hdf_list[v - 1]].path);
             break;

@@ -122,6 +122,15 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
     }
     c->machine = model == 1 ? MACHINE_A1200 : MACHINE_A500;
 
+    /* Sandbox: on for hard disk games unless switched off; floppy games only
+     * if their options say so (it adds an expansion board some don't like) */
+    int sandbox = gc->sandbox != GC_AUTO ? gc->sandbox : (!settings.sandbox_off && c->nhard > 0);
+    const char *sb = sandbox ? library_sandbox_dir() : NULL;
+    if (sb) {
+        str_copy(c->shared_dir, EMU_PATH, sb);
+        str_copy(c->shared_name, sizeof c->shared_name, "Sandbox");
+    }
+
     const rom_t *r = library_rom_by_file(gc->kick);
     if (!r || r->encrypted) r = launch_auto_rom(model);
     if (!r) {

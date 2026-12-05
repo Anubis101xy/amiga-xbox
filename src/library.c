@@ -27,7 +27,7 @@ static const char default_settings[] =
     ";             sharp: every line exactly doubled, the edges may be cut off.\r\n"
     "; picture_lines = fit: how much of the TV to use, 160-240 (240 = all of it).\r\n"
     ";             Lower it if your TV cuts off the top and bottom.\r\n"
-    "; picture_shift = sharp: move the picture up (+) or down (-), in lines.\r\n"
+    "; picture_shift = move the picture up (+) or down (-), in lines.\r\n"
     "; video     = own: the console's own TV mode. pal50: PAL 50 Hz while a game\r\n"
     ";             runs, also on an NTSC console (nothing is changed in the\r\n"
     ";             EEPROM). Set it from the game menu, which checks you can see it.\r\n"
@@ -39,6 +39,9 @@ static const char default_settings[] =
     "; floppy_speed = 100 (like a real drive), 200, 400 or 800 (faster loading,\r\n"
     ";             a few games don't like it).\r\n"
     "; sound     = on or off.\r\n"
+    "; sandbox   = on or off: a folder on the Xbox that shows on the Workbench\r\n"
+    ";             as the drive Sandbox:, to move files in and out of the Amiga.\r\n"
+    "; sandbox_dir = that folder; empty = 'sandbox' in your ADF folder.\r\n"
     "; trace     = on: a detailed log of the Amiga's start-up (slower; for\r\n"
     ";             finding problems).\r\n"
     ";\r\n"
@@ -58,7 +61,8 @@ static const char default_settings[] =
     "kick_a500=\r\n"
     "kick_a1200=\r\n"
     "floppy_speed=100\r\n"
-    "sound=on\r\n";
+    "sound=on\r\n"
+    "sandbox=on\r\n";
 
 static const char *settings_path_used;
 
@@ -110,6 +114,11 @@ void settings_load(const char *path)
             settings.floppy_speed = atoi(val);
         } else if (!str_icmp(key, "sound")) {
             settings.sound_off = !str_icmp(val, "off");
+        } else if (!str_icmp(key, "sandbox")) {
+            settings.sandbox_off = !str_icmp(val, "off");
+        } else if (!str_icmp(key, "sandbox_dir")) {
+            str_copy(settings.sandbox_dir, MAX_PATH, val);
+            strip_slash(settings.sandbox_dir);
         } else if (!str_icmp(key, "trace")) {
             settings.trace = !str_icmp(val, "on");
         } else if (!str_icmp(key, "mouse_deadzone")) {
@@ -189,6 +198,33 @@ void settings_save_all(void)
     settings_save_value("kick_a1200", settings.kick_a1200);
     snprintf(v, sizeof v, "%d", settings.floppy_speed); settings_save_value("floppy_speed", v);
     settings_save_value("sound", settings.sound_off ? "off" : "on");
+    settings_save_value("sandbox", settings.sandbox_off ? "off" : "on");
+}
+
+const char *library_sandbox_dir(void)
+{
+    static char dir[MAX_PATH];
+    if (settings.sandbox_dir[0]) {
+        str_copy(dir, sizeof dir, settings.sandbox_dir);
+    } else {
+        /* 'sandbox' in the ADF folder: the games folder called amigadisks,
+         * else the first one that has games in it, else the first */
+        int pick = -1;
+        for (int i = 0; i < settings.ngame_dirs && pick < 0; i++) {
+            const char *n = strrchr(settings.game_dirs[i], '\\');
+            if (!str_icmp(n ? n + 1 : settings.game_dirs[i], "amigadisks")) pick = i;
+        }
+        for (int g = 0; g < ngames && pick < 0; g++)
+            for (int i = 0; i < settings.ngame_dirs && pick < 0; i++)
+                if (!str_icmp_n(games[g].path, settings.game_dirs[i], strlen(settings.game_dirs[i]))) pick = i;
+        if (pick < 0) pick = 0;
+        if (!settings.ngame_dirs) return NULL;
+        snprintf(dir, sizeof dir, "%s\\sandbox", settings.game_dirs[pick]);
+    }
+#ifdef NXDK
+    CreateDirectoryA(dir, NULL);        /* make it the first time */
+#endif
+    return dir;
 }
 
 const rom_t *library_rom_by_file(const char *file)
@@ -245,7 +281,8 @@ static void scan_dir(const char *dir, int depth)
         char full[MAX_PATH];
         snprintf(full, sizeof full, "%s\\%s", dir, fd.cFileName);
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            if (depth < 3) scan_dir(full, depth + 1);
+            /* the sandbox is the Amiga's own drive, not a games folder */
+            if (depth < 3 && str_icmp(fd.cFileName, "sandbox")) scan_dir(full, depth + 1);
             continue;
         }
         int t = type_from_name(fd.cFileName);

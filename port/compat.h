@@ -23,6 +23,9 @@
 extern "C" {
 #endif
 
+/* folders mounted as Amiga drives: Xbox paths use backslashes */
+#define FSDB_DIR_SEPARATOR '\\'
+
 /* time */
 /* nxdk's localtime() is an empty stub that returns NULL (the Amiga's
  * battery clock read through it, and crashed the Xbox at every hard disk

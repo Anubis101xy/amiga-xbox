@@ -8,6 +8,9 @@ extern "C" {
  * screen as `lines` Amiga lines, each doubled and centred; if lines < h
  * the picture is shrunk to fit (lines is at most 240). */
 void screen_render(uint8_t *dst, int dst_pitch, const uint16_t *pixels, int w, int h, int pitch, int lines);
+/* Moves the picture up (+) or down (-) by this many Amiga lines, as far as
+ * the border around it allows. */
+void screen_set_offset(int up);
 
 #ifdef __cplusplus
 }

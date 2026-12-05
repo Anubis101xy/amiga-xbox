@@ -30,13 +30,20 @@ static void mix(uint32_t *out, const uint32_t *a, const uint32_t *b, int n, int 
     }
 }
 
+static int screen_offset;
+
+void screen_set_offset(int up) { screen_offset = up; }
+
 void screen_render(uint8_t *dst, int dst_pitch, const uint16_t *pixels, int w, int h, int pitch, int lines)
 {
     static uint32_t src_line[SW / 2], out_line[SW / 2];
     if (lines > SH / 2) lines = SH / 2;
     if (lines > h) lines = h;
     if (lines < 1) lines = 1;
-    int top = (SH - 2 * lines) / 2;
+    /* centred, moved up or down within the border by screen_offset */
+    int top = (SH - 2 * lines) / 2 - 2 * screen_offset;
+    if (top < 0) top = 0;
+    if (top > SH - 2 * lines) top = SH - 2 * lines;
     int pairs = (w >= SW ? SW : w) / 2;          /* pixel pairs per source line */
 
     for (int y = 0; y < top; y++) memset(dst + y * dst_pitch, 0, SW * 2);
