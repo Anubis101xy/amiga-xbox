@@ -43,6 +43,7 @@ typedef struct {
     int  video_pal;       /* 1: PAL 50 Hz output while the emulator runs, 2: try it (asks first) */
     int  mouse_deadzone;  /* right stick: how far to push before the pointer moves (of 32767) */
     int  mouse_speed;     /* right stick: pointer speed, percent */
+    int  trace;           /* 1: log the first emulator traps and hard disk reads */
 
     /* Saves a setting in amiga-xbox.ini (NULL in the PC test build) */
     void (*save_setting)(const char *key, const char *value);

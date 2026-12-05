@@ -44,6 +44,7 @@ static int rest_rx, rest_ry, rest_known, still_frames, last_rx, last_ry;  /* sti
 /* ------------------------------------------------------------ settings */
 
 static emu_config cfg;
+int amigaxbox_trace;                 /* autoconf.cpp / hardfile.cpp: start-up trace */
 static int cur_disk;                 /* which of cfg.disks is in DF0: */
 
 char launchDir[300] = "D:";
@@ -143,6 +144,7 @@ void SetDefaultMenuSettings(int general)
     if (cfg.mouse_deadzone < 1000 || cfg.mouse_deadzone > 24000) cfg.mouse_deadzone = 8000;
     if (cfg.mouse_speed < 10 || cfg.mouse_speed > 400) cfg.mouse_speed = 100;
     rest_known = 0;
+    amigaxbox_trace = cfg.trace;
     moveY = 0;
 
     produce_sound = changed_produce_sound = cfg.no_sound ? 0 : 2;

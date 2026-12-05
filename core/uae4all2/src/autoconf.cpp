@@ -279,6 +279,7 @@ volatile unsigned long amigaxbox_trap_count = 0;
  * once-a-frame exter_int_helper, with the registers going in and coming out,
  * so the log shows exactly which emulator function was running last. */
 extern "C" void plat_log(const char *fmt, ...);
+extern int amigaxbox_trace;   /* trace=on in amiga-xbox.ini */
 static int amigaxbox_trace_left = 250;
 static unsigned long amigaxbox_exter_calls;
 
@@ -293,7 +294,7 @@ void REGPARAM2 call_calltrap(int func)
 
     if (func >= 0 && func < MAX_TRAPS && trapstr[func] && !strcmp(trapstr[func], "exter_int_helper"))
 	amigaxbox_exter_calls++;
-    else if (amigaxbox_trace_left > 0) {
+    else if (amigaxbox_trace && amigaxbox_trace_left > 0) {
 	amigaxbox_trace_left--;
 	traced = 1;
 	plat_log("trap %lu: #%d %s  pc %08X d0 %08X d1 %08X a0 %08X a1 %08X a6 %08X a7 %08X (exter %lu)",

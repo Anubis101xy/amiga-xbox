@@ -19,3 +19,5 @@ void log_open(const char *path);
 void log_printf(const char *fmt, ...);
 void log_vprintf(const char *fmt, va_list ap);
 void log_close(void);
+/* Makes sure everything logged so far is on the disk. */
+void log_flush(void);

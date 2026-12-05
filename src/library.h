@@ -48,6 +48,7 @@ typedef struct {
     char kick_a1200[64];        /* kick_a1200= ROM file for A1200 games and .hdf */
     int  floppy_speed;          /* floppy_speed= 100 (real), 200, 400, 800 */
     int  sound_off;             /* sound=off */
+    int  trace;                 /* trace=on: detailed start-up log */
 } settings_t;
 
 /* Sets key=value in amiga-xbox.ini, replacing the key's line or adding one. */

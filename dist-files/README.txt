@@ -1,4 +1,4 @@
-Amiga Xbox - test build 0.3.1
+Amiga Xbox - test build 0.3.2
 
 An Amiga emulator for the original Xbox (in progress).
 https://github.com/Anubis101xy/amiga-xbox

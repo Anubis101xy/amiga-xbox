@@ -96,8 +96,9 @@ static uae_u32 hardfile_beginio (void)
 			
 			put_long (tmp1 + 32, tmp2); /* set io_Actual */
 			{ /* amiga-xbox: start-up trace of hard disk reads */
+				extern int amigaxbox_trace;
 				static int left = 60;
-				if (left > 0) {
+				if (amigaxbox_trace && left > 0) {
 					left--;
 					plat_log("hd read: unit %d offset %u length %u to %08X", unit, (unsigned)offset, (unsigned)tmp2, (unsigned)dataptr);
 				}

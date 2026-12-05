@@ -76,6 +76,7 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
     c->mouse_speed = settings.mouse_speed;
     c->floppy_speed = settings.floppy_speed;
     c->no_sound = settings.sound_off;
+    c->trace = settings.trace;
     c->save_setting = settings_save_value;
     c->slow_kb = -1;
 
@@ -113,8 +114,12 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
     if (gc->ntsc != GC_AUTO) c->ntsc = gc->ntsc;
     if (gc->drives != GC_AUTO) c->drives = gc->drives;
     c->joy_port = gc->joy_port;
-    for (int i = g->type == GAME_HARDDISK ? 1 : 0; i < 4 && c->nhard < 4; i++)
-        if (gc->hd[i][0]) str_copy(c->hard[c->nhard++], EMU_PATH, gc->hd[i]);
+    for (int i = g->type == GAME_HARDDISK ? 1 : 0; i < 4 && c->nhard < 4; i++) {
+        if (!gc->hd[i][0]) continue;
+        bool dup = false;                      /* an image can only be opened once */
+        for (int j = 0; j < c->nhard && !dup; j++) dup = !str_icmp(c->hard[j], gc->hd[i]);
+        if (!dup) str_copy(c->hard[c->nhard++], EMU_PATH, gc->hd[i]);
+    }
     c->machine = model == 1 ? MACHINE_A1200 : MACHINE_A500;
 
     const rom_t *r = library_rom_by_file(gc->kick);

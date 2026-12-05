@@ -268,6 +268,7 @@ static LONG crash_filter(EXCEPTION_POINTERS *ep, const char *where, void (*crash
     if (InterlockedExchange(&busy, 1) == 0) {   /* one report at a time */
         log_crash(ep, where);
         if (crash_info) crash_info();
+        log_flush();
         busy = 0;
     }
     return EXCEPTION_EXECUTE_HANDLER;

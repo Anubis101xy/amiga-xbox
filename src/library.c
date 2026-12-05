@@ -39,6 +39,8 @@ static const char default_settings[] =
     "; floppy_speed = 100 (like a real drive), 200, 400 or 800 (faster loading,\r\n"
     ";             a few games don't like it).\r\n"
     "; sound     = on or off.\r\n"
+    "; trace     = on: a detailed log of the Amiga's start-up (slower; for\r\n"
+    ";             finding problems).\r\n"
     ";\r\n"
     "; Most of this can be changed with Y (Settings) in the game list, and each\r\n"
     "; game's own options with X. Those are kept in the configs folder.\r\n"
@@ -108,6 +110,8 @@ void settings_load(const char *path)
             settings.floppy_speed = atoi(val);
         } else if (!str_icmp(key, "sound")) {
             settings.sound_off = !str_icmp(val, "off");
+        } else if (!str_icmp(key, "trace")) {
+            settings.trace = !str_icmp(val, "on");
         } else if (!str_icmp(key, "mouse_deadzone")) {
             settings.mouse_deadzone = atoi(val);
         } else if (!str_icmp(key, "mouse_speed")) {

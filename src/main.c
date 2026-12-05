@@ -18,7 +18,7 @@
 #include "options.h"
 
 #define APP_NAME    "Amiga Xbox"
-#define APP_VERSION "0.3.1 test"
+#define APP_VERSION "0.3.2 test"
 
 #define SETTINGS_PATH "D:\\amiga-xbox.ini"
 #define LOG_PATH      "D:\\amiga-xbox.log"
@@ -629,6 +629,13 @@ static void game_options_changed(opt_t *o)
 static bool game_options_screen(const game_t *g)
 {
     build_lists();
+    /* a hard disk game is already DH0:, so it isn't offered for the others */
+    for (int i = 0; i < nhdf; i++)
+        if (&games[hdf_list[i]] == g) {
+            memmove(&hdf_list[i], &hdf_list[i + 1], (nhdf - i - 1) * sizeof hdf_list[0]);
+            nhdf--;
+            break;
+        }
     game_cfg_t gc;
     gamecfg_load(g, &gc);
     opt_game = g;
@@ -702,6 +709,13 @@ static bool game_options_screen(const game_t *g)
             if (o[i].kind == OPT_CHOICE && v) str_copy(gc.hd[o[i].id - G_DH0], MAX_PATH, games[hdf_list[v - 1]].path);
             break;
         }
+    }
+    /* the same image can't be opened twice: keep it in the first slot only */
+    for (int i = 0; i < 4; i++) {
+        if (!gc.hd[i][0]) continue;
+        bool dup = hd && !str_icmp(gc.hd[i], g->path);
+        for (int j = 0; j < i && !dup; j++) dup = !str_icmp(gc.hd[i], gc.hd[j]);
+        if (dup) gc.hd[i][0] = 0;
     }
     gamecfg_save(g, &gc);
     sel_cfg_for = -1;

@@ -76,6 +76,7 @@ void trim(char *s)
 
 static HANDLE log_h = INVALID_HANDLE_VALUE;
 static CRITICAL_SECTION log_cs;
+static DWORD last_flush;
 
 void log_open(const char *path)
 {
@@ -110,9 +111,23 @@ void log_vprintf(const char *fmt, va_list ap)
     EnterCriticalSection(&log_cs);
     DWORD done;
     WriteFile(log_h, buf, (DWORD)n, &done, NULL);
+    /* forcing every line to disk stalled the emulator (a Workbench boot
+     * logs hundreds of lines), so at most once a second, and on a crash */
+    DWORD now = GetTickCount();
+    if (now - last_flush >= 1000) {
+        IO_STATUS_BLOCK io;
+        NtFlushBuffersFile(log_h, &io);
+        last_flush = now;
+    }
+    LeaveCriticalSection(&log_cs);
+}
+
+void log_flush(void)
+{
+    if (log_h == INVALID_HANDLE_VALUE) return;
     IO_STATUS_BLOCK io;
     NtFlushBuffersFile(log_h, &io);
-    LeaveCriticalSection(&log_cs);
+    last_flush = GetTickCount();
 }
 
 void log_close(void)
@@ -134,6 +149,11 @@ void log_vprintf(const char *fmt, va_list ap)
     vfprintf(log_file, fmt, ap);
     fputs("\r\n", log_file);
     fflush(log_file);
+}
+
+void log_flush(void)
+{
+    if (log_file) fflush(log_file);
 }
 
 void log_close(void)
