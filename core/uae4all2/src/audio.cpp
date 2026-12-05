@@ -14,6 +14,7 @@
 
 #include "sysconfig.h"
 #include "sysdeps.h"
+#include <math.h>
 
 #include "config.h"
 #include "uae.h"
@@ -120,44 +121,104 @@ typedef uae_s8 sample8_t;
   	 } \
 } \
 
+/* amiga-xbox: each output sample is Paula's output averaged over the time
+ * since the last one (a box filter), not its value at one instant. Point
+ * sampling at 44.1 kHz beats against Paula's own rate and gave out-of-tune
+ * aliases only 16-23 dB down: crackle on high notes. Then the Amiga's
+ * analogue filters: the A500's fixed low-pass (one pole, 4.4 kHz) and the
+ * "LED" filter (two poles, 3.3 kHz) while the power light is bright. */
+static long long amigaxbox_acc[4];
+int amigaxbox_sound_filter = 1;          /* 0 off, 1 A500, 2 A1200 (LED filter only) */
+extern unsigned int gui_ledstate;
+
+#define ACCUM_OUTPUT(T) \
+	{ \
+		long long t_ = (long long)(T); \
+		amigaxbox_acc[0] += (long long)(int)((uae_u32)(audio_channel_current_sample[0] * audio_channel_vol[0]) & audio_channel_adk_mask[0]) * t_; \
+		amigaxbox_acc[1] += (long long)(int)((uae_u32)(audio_channel_current_sample[1] * audio_channel_vol[1]) & audio_channel_adk_mask[1]) * t_; \
+		amigaxbox_acc[2] += (long long)(int)((uae_u32)(audio_channel_current_sample[2] * audio_channel_vol[2]) & audio_channel_adk_mask[2]) * t_; \
+		amigaxbox_acc[3] += (long long)(int)((uae_u32)(audio_channel_current_sample[3] * audio_channel_vol[3]) & audio_channel_adk_mask[3]) * t_; \
+	}
+
+struct amigaxbox_filter {
+    float rc[2];                         /* one-pole state, left/right */
+    float prev[2];                       /* last sample, for the two-sample average */
+    float x1[2], x2[2], y1[2], y2[2];    /* LED biquad state */
+    float rc_a, b0, b1, b2, a1, a2;
+    unsigned long for_evtime;
+};
+static struct amigaxbox_filter axf;
+
+static void amigaxbox_filter_setup(void)
+{
+    extern unsigned int sound_rate;      /* sound_sdl_new.cpp: the output rate */
+    float rate = sound_rate >= 8000 && sound_rate <= 96000 ? (float)sound_rate : 44100.0f;
+    const float pi = 3.14159265f;
+    axf.rc_a = 1.0f - expf(-2.0f * pi * 4420.0f / rate);
+    float w = 2.0f * pi * 3275.0f / rate, cw = cosf(w), al = sinf(w) / (2.0f * 0.7071f);
+    float a0 = 1.0f + al;
+    axf.b0 = (1.0f - cw) / 2.0f / a0;
+    axf.b1 = (1.0f - cw) / a0;
+    axf.b2 = axf.b0;
+    axf.a1 = -2.0f * cw / a0;
+    axf.a2 = (1.0f - al) / a0;
+    axf.for_evtime = scaled_sample_evtime;
+}
+
+static inline float amigaxbox_filter_one(int ch, float x)
+{
+    /* no analogue filter in use (filter off, or an A1200 with the power
+     * light dim): average with the previous sample too (a triangle over two
+     * samples), which takes most of the rest of the aliasing out */
+    if (!amigaxbox_sound_filter || (amigaxbox_sound_filter == 2 && !(gui_ledstate & 1))) {
+        float y = 0.5f * (x + axf.prev[ch]);
+        axf.prev[ch] = x;
+        return y;
+    }
+    if (amigaxbox_sound_filter == 1) {
+        axf.rc[ch] += axf.rc_a * (x - axf.rc[ch]);
+        x = axf.rc[ch];
+    }
+    if (amigaxbox_sound_filter && (gui_ledstate & 1)) {
+        float y = axf.b0 * x + axf.b1 * axf.x1[ch] + axf.b2 * axf.x2[ch] - axf.a1 * axf.y1[ch] - axf.a2 * axf.y2[ch];
+        axf.x2[ch] = axf.x1[ch]; axf.x1[ch] = x;
+        axf.y2[ch] = axf.y1[ch]; axf.y1[ch] = y;
+        x = y;
+    }
+    return x;
+}
+
+static inline uae_u16 amigaxbox_clip(float v)
+{
+    int i = (int)v;
+    if (i > 32767) i = 32767;
+    if (i < -32768) i = -32768;
+    return (uae_u16)i;
+}
+
+static void amigaxbox_sample_out(void)
+{
+    if (axf.for_evtime != scaled_sample_evtime) amigaxbox_filter_setup();
+    float n = (float)scaled_sample_evtime;
+    float d0 = (float)amigaxbox_acc[0] / n, d1 = (float)amigaxbox_acc[1] / n;
+    float d2 = (float)amigaxbox_acc[2] / n, d3 = (float)amigaxbox_acc[3] / n;
+    amigaxbox_acc[0] = amigaxbox_acc[1] = amigaxbox_acc[2] = amigaxbox_acc[3] = 0;
+    float l = d0 + d3, r = d1 + d2;
+    if (mainMenu_soundStereo) {
+        /* separation 3 = full, down to 0 = mostly mixed */
+        static const float mix[4] = {12.0f / 32, 8.0f / 32, 4.0f / 32, 0.0f};
+        int sep = mainMenu_soundStereoSep >= 0 && mainMenu_soundStereoSep <= 3 ? mainMenu_soundStereoSep : 3;
+        float m = mix[sep], ll = l * (1.0f - m) + r * m, rr = r * (1.0f - m) + l * m;
+        PUT_SOUND_WORD (amigaxbox_clip(amigaxbox_filter_one(0, ll)))
+        PUT_SOUND_WORD (amigaxbox_clip(amigaxbox_filter_one(1, rr)))
+    } else {
+        PUT_SOUND_WORD (amigaxbox_clip(amigaxbox_filter_one(0, l + r)))
+    }
+}
+
 #define SAMPLE_HANDLER \
 	{ \
-		register uae_u32 d0 = audio_channel_current_sample[0]; \
-		register uae_u32 d1 = audio_channel_current_sample[1]; \
-		register uae_u32 d2 = audio_channel_current_sample[2]; \
-		register uae_u32 d3 = audio_channel_current_sample[3]; \
-		d0 *= audio_channel_vol[0]; \
-		d1 *= audio_channel_vol[1]; \
-		d2 *= audio_channel_vol[2]; \
-		d3 *= audio_channel_vol[3]; \
-		d0 &= audio_channel_adk_mask[0]; \
-		d1 &= audio_channel_adk_mask[1]; \
-		d2 &= audio_channel_adk_mask[2]; \
-		d3 &= audio_channel_adk_mask[3]; \
-		if (mainMenu_soundStereo) { \
-			switch (mainMenu_soundStereoSep) { \
-				case 3: \
-					PUT_SOUND_WORD (d0+d3) \
-					PUT_SOUND_WORD (d1+d2) \
-					break; \
-				case 2: \
-					PUT_SOUND_WORD (((d0+d3)*28+(d1+d2)*4)/32) \
-					PUT_SOUND_WORD (((d1+d2)*28+(d0+d3)*4)/32) \
-					break; \
-				case 1: \
-					PUT_SOUND_WORD (((d0+d3)*24+(d1+d2)*8)/32) \
-					PUT_SOUND_WORD (((d1+d2)*24+(d0+d3)*8)/32) \
-					break; \
-				case 0: \
-					PUT_SOUND_WORD (((d0+d3)*20+(d1+d2)*12)/32) \
-					PUT_SOUND_WORD (((d1+d2)*20+(d0+d3)*12)/32) \
-					break; \
-				default: \
-					PUT_SOUND_WORD (d0+d3) \
-					PUT_SOUND_WORD (d1+d2) \
-					break; } \
-		} else { \
-			PUT_SOUND_WORD (d0+d1+d2+d3) } \
+		amigaxbox_sample_out(); \
 		CHECK_SOUND_BUFFERS(); \
 	} \
 
@@ -617,6 +678,9 @@ void update_audio (void)
 		DEFINE_STATE
 		CHECK_STATE
 		SUB_EVTIME
+#ifndef __SWITCH__
+		ACCUM_OUTPUT(best_evtime)   /* amiga-xbox: the outputs held over this stretch */
+#endif
 		IF_SAMPLE
 		RUN_HANDLERS
 	}

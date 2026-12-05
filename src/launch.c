@@ -77,6 +77,7 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
     c->floppy_speed = settings.floppy_speed;
     c->no_sound = settings.sound_off;
     c->trace = settings.trace;
+    c->sound_filter_off = settings.sound_filter_off;
     c->save_setting = settings_save_value;
     c->slow_kb = -1;
 

@@ -18,7 +18,7 @@
 #include "options.h"
 
 #define APP_NAME    "Amiga Xbox"
-#define APP_VERSION "0.3.3 test"
+#define APP_VERSION "0.3.4 test"
 
 #define SETTINGS_PATH "D:\\amiga-xbox.ini"
 #define LOG_PATH      "D:\\amiga-xbox.log"
@@ -420,7 +420,7 @@ static int hdf_index(const char *path)
 
 enum {
     S_MOUSE_SPEED = 1, S_DEADZONE, S_PICTURE, S_LINES, S_SHIFT, S_TV, S_KICK500, S_KICK1200, S_FLOPPY,
-    S_SOUND, S_SANDBOX, S_RESCAN,
+    S_SOUND, S_FILTER, S_SANDBOX, S_RESCAN,
     G_MODEL = 40, G_KICK, G_CPU, G_CHIP, G_SLOW, G_FAST, G_SCREEN, G_NTSC, G_DRIVES, G_JOY,
     G_DH0, G_DH1, G_DH2, G_DH3, G_SANDBOX, G_AUTO, G_START,
 };
@@ -455,6 +455,7 @@ static const char *opt_name(const opt_t *o, int i, char *buf, size_t n)
     case S_FLOPPY:  return floppy[i];
     case S_SOUND:   return onoff[i];
     case S_SANDBOX: return i ? "Off" : "On (hard disk games)";
+    case S_FILTER:  return i ? "Off (brighter)" : "Like a real Amiga";
     case G_SANDBOX: {
         static const char *sb[] = {"Off", "On"};
         if (!i) { snprintf(buf, n, "Automatic (%s)", hd && !settings.sandbox_off ? "On" : "Off"); return buf; }
@@ -580,6 +581,7 @@ static void settings_screen(void)
         CHOICE(S_KICK1200, "A1200 Kickstart", nkick + 1, "Used for AGA games and hard disk images (.hdf)."),
         CHOICE(S_FLOPPY, "Floppy speed", 4, "Faster loading; a few games need a real drive's speed."),
         CHOICE(S_SOUND, "Sound", 2, NULL),
+        CHOICE(S_FILTER, "Sound filter", 2, "The Amiga's own low-pass filters; off sounds brighter but harsher."),
         CHOICE(S_SANDBOX, "Sandbox folder", 2, sandbox_help),
         ACTION(S_RESCAN, "Look for games and Kickstarts again", "Reads the game and ROM folders again."),
     };
@@ -598,6 +600,7 @@ static void settings_screen(void)
                                          settings.floppy_speed >= 200 ? 1 : 0; break;
         case S_SOUND:       o[i].value = settings.sound_off ? 1 : 0; break;
         case S_SANDBOX:     o[i].value = settings.sandbox_off ? 1 : 0; break;
+        case S_FILTER:      o[i].value = settings.sound_filter_off ? 1 : 0; break;
         }
     }
     int was_pal = settings.video_pal, osel = 0;
@@ -617,6 +620,7 @@ static void settings_screen(void)
             case S_FLOPPY:      settings.floppy_speed = 100 << v; break;
             case S_SOUND:       settings.sound_off = v; break;
             case S_SANDBOX:     settings.sandbox_off = v; break;
+            case S_FILTER:      settings.sound_filter_off = v; break;
             }
         }
         settings_save_all();

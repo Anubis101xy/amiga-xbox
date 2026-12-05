@@ -44,6 +44,7 @@ typedef struct {
     int  mouse_deadzone;  /* right stick: how far to push before the pointer moves (of 32767) */
     int  mouse_speed;     /* right stick: pointer speed, percent */
     int  trace;           /* 1: log the first emulator traps and hard disk reads */
+    int  sound_filter_off;/* 1: no Amiga low-pass/LED filter (output still averaged) */
 
     /* A folder on the Xbox shown in the Amiga as a drive ("" = none) */
     char shared_dir[EMU_PATH];

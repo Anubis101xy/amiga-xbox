@@ -157,6 +157,10 @@ void SetDefaultMenuSettings(int general)
     if (cfg.mouse_speed < 10 || cfg.mouse_speed > 400) cfg.mouse_speed = 100;
     rest_known = 0;
     amigaxbox_trace = cfg.trace;
+    /* audio.cpp: the A500's fixed low-pass plus the LED filter, or on an
+     * A1200 only the LED filter (its fixed one is far above hearing) */
+    extern int amigaxbox_sound_filter;
+    amigaxbox_sound_filter = cfg.sound_filter_off ? 0 : cfg.machine == MACHINE_A1200 ? 2 : 1;
     moveY = 0;
 
     produce_sound = changed_produce_sound = cfg.no_sound ? 0 : 2;

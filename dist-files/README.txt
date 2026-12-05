@@ -1,4 +1,4 @@
-Amiga Xbox - test build 0.3.3
+Amiga Xbox - test build 0.3.4
 
 An Amiga emulator for the original Xbox (in progress).
 https://github.com/Anubis101xy/amiga-xbox
@@ -64,7 +64,7 @@ Settings
   (worn sticks). mouse_speed=100 (percent). The mouse also learns where your
   right stick rests when a game starts - don't touch it while it loads.
   kick_a500= / kick_a1200= pick the Kickstart file, floppy_speed=100-800,
-  sound=on/off. Each game's own options are kept in the configs folder.
+  sound=on/off, sound_filter=on/off (the Amiga's own low-pass filters). Each game's own options are kept in the configs folder.
   amiga-xbox.log is written each run and helps if something goes wrong.
 
 Licence: GPL version 2 or later (LICENSE). Emulation by UAE4All2 (GPL v2).
