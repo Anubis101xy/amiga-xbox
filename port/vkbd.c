@@ -119,12 +119,12 @@ int vkbd_is_modifier(int code)
     return code >= 0x60 && code <= 0x67;   /* shifts, caps, ctrl, alts, amigas */
 }
 
-void vkbd_draw(const unsigned char *down, int pressing)
+void vkbd_draw(const unsigned char *down, int pressing, int lines)
 {
     const uint16_t C_KEY = RGB565(0x40, 0x40, 0x50), C_TEXT = RGB565(0xFF, 0xFF, 0xFF),
                    C_SEL = RGB565(0xFF, 0x88, 0x00), C_ON = RGB565(0x00, 0x55, 0xAA),
                    C_PRESS = RGB565(0xFF, 0xFF, 0xFF), C_EDGE = RGB565(0x10, 0x10, 0x18);
-    int y0 = at_top ? 10 : 240 - PANEL_H - 10;
+    int y0 = at_top ? 10 : lines - PANEL_H - 10;
     int widest = 0;
     for (int r = 0; r < ROWS; r++)
         if (row_width(r) > widest) widest = row_width(r);

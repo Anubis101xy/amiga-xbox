@@ -17,11 +17,14 @@
 #include <unistd.h>
 
 static unsigned long frame;
-static uint32_t screen[640 * 480];
+static uint32_t screen[640 * 576];
 
-static int host_pal;
-void plat_video_start(int pal) { host_pal = pal; }
-void plat_video_set_pal(int pal) { host_pal = pal; }
+static int host_pal, host_pal_lines = 576, host_h = 480;
+static void host_mode(int pal) { host_pal = pal; host_h = pal ? host_pal_lines : 480; screen_set_height(host_h); }
+void plat_video_start(int pal) { host_mode(pal); }
+void plat_video_set_pal(int pal) { host_mode(pal); }
+void plat_video_set_pal_lines(int lines) { host_pal_lines = lines == 480 ? 480 : 576; }
+int  plat_screen_lines(void) { return host_h / 2; }
 int  plat_video_is_pal(void) { return host_pal; }
 int  plat_video_pal_possible(void) { return 1; }
 void plat_video_stop(void) {}
@@ -43,9 +46,9 @@ void plat_present(const uint16_t *pixels, int w, int h, int pitch, int lines)
 {
     frame++;
     reads_since_frame = 0;
-    static uint16_t fb[640 * 480];
+    static uint16_t fb[640 * 576];
     screen_render((uint8_t *)fb, 640 * 2, pixels, w, h, pitch, lines);   /* same as the Xbox */
-    for (int i = 0; i < 640 * 480; i++) {
+    for (int i = 0; i < 640 * host_h; i++) {
         uint16_t p = fb[i];
         screen[i] = ((p >> 11) & 31) << 19 | ((p >> 5) & 63) << 10 | (p & 31) << 3;
     }
@@ -53,8 +56,8 @@ void plat_present(const uint16_t *pixels, int w, int h, int pitch, int lines)
         char path[512];
         snprintf(path, sizeof path, "%s/frame_%05lu.ppm", getenv("AMIGA_OUT") ? getenv("AMIGA_OUT") : ".", frame);
         FILE *f = fopen(path, "wb");
-        fprintf(f, "P6\n640 480\n255\n");
-        for (int i = 0; i < 640 * 480; i++) {
+        fprintf(f, "P6\n640 %d\n255\n", host_h);
+        for (int i = 0; i < 640 * host_h; i++) {
             unsigned char rgb[3] = {(unsigned char)(screen[i] >> 16), (unsigned char)(screen[i] >> 8), (unsigned char)screen[i]};
             fwrite(rgb, 1, 3, f);
         }

@@ -72,6 +72,7 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
     c->picture_lines = settings.picture_lines ? settings.picture_lines : 228;
     c->picture_shift = settings.picture_shift;
     c->video_pal = settings.video_pal;
+    c->pal_lines = settings.pal_lines;
     c->mouse_deadzone = settings.mouse_deadzone;
     c->mouse_speed = settings.mouse_speed;
     c->floppy_speed = settings.floppy_speed;

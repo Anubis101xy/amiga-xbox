@@ -31,6 +31,8 @@ static const char default_settings[] =
     "; video     = own: the console's own TV mode. pal50: PAL 50 Hz while a game\r\n"
     ";             runs, also on an NTSC console (nothing is changed in the\r\n"
     ";             EEPROM). Set it from the game menu, which checks you can see it.\r\n"
+    "; pal_lines = 576: PAL 50 Hz as 576 lines, every Amiga line exactly two TV\r\n"
+    ";             lines. 480: the console's usual PAL mode, fitted to the TV.\r\n"
     "; mouse_deadzone = how far the right stick must move before the pointer\r\n"
     ";             does, 1000-24000 (8000). Raise it if the pointer creeps.\r\n"
     "; mouse_speed = pointer speed in percent, 10-400 (100).\r\n"
@@ -107,6 +109,8 @@ void settings_load(const char *path)
             settings.picture_lines = atoi(val);
         } else if (!str_icmp(key, "picture_shift")) {
             settings.picture_shift = atoi(val);
+        } else if (!str_icmp(key, "pal_lines")) {
+            settings.pal_lines = atoi(val) == 480 ? 480 : 576;
         } else if (!str_icmp(key, "video")) {
             settings.video_pal = !str_icmp(val, "pal50try") ? 2 : (!str_icmp(val, "pal50") || !str_icmp(val, "pal"));
         } else if (!str_icmp(key, "kick_a500")) {
@@ -150,8 +154,8 @@ void settings_load(const char *path)
         settings.floppy_speed = 100;
     if (settings.picture_shift < -40 || settings.picture_shift > 40) settings.picture_shift = 0;
     log_printf("settings: rom_dir=%s refresh=%d", settings.rom_dir, settings.refresh);
-    log_printf("settings: picture=%s picture_lines=%d picture_shift=%d video=%s", settings.picture_sharp ? "sharp" : "fit",
-               settings.picture_lines, settings.picture_shift, settings.video_pal ? "pal50" : "own");
+    log_printf("settings: picture=%s picture_lines=%d picture_shift=%d video=%s pal_lines=%d", settings.picture_sharp ? "sharp" : "fit",
+               settings.picture_lines, settings.picture_shift, settings.video_pal ? "pal50" : "own", settings.pal_lines);
 }
 
 void settings_save_value(const char *key, const char *value)
@@ -197,6 +201,7 @@ void settings_save_all(void)
     snprintf(v, sizeof v, "%d", settings.picture_lines); settings_save_value("picture_lines", v);
     snprintf(v, sizeof v, "%d", settings.picture_shift); settings_save_value("picture_shift", v);
     settings_save_value("video", settings.video_pal == 2 ? "pal50try" : settings.video_pal ? "pal50" : "own");
+    if (settings.pal_lines) settings_save_value("pal_lines", settings.pal_lines == 480 ? "480" : "576");
     snprintf(v, sizeof v, "%d", settings.mouse_deadzone); settings_save_value("mouse_deadzone", v);
     snprintf(v, sizeof v, "%d", settings.mouse_speed); settings_save_value("mouse_speed", v);
     settings_save_value("kick_a500", settings.kick_a500);

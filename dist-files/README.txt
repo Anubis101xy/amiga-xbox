@@ -1,4 +1,4 @@
-Amiga Xbox - test build 0.5
+Amiga Xbox - test build 0.6
 
 An Amiga emulator for the original Xbox (in progress).
 https://github.com/Anubis101xy/amiga-xbox
@@ -88,6 +88,12 @@ Settings
   console, so PAL games scroll smoothly. Nothing is written to the EEPROM:
   the game list is back in the console's own mode. Turn it on from the game
   menu (TV signal), which goes back by itself if you don't press A.
+  pal_lines=576 (default) uses the Xbox's own 640x576 PAL mode: 288 lines a
+  field like a real Amiga, so every Amiga line is exactly two TV lines and a
+  whole overscan picture fits without shrinking. pal_lines=480 is the usual
+  640x480 PAL mode. The game menu's TV signal line goes: console's own ->
+  PAL 576 lines -> PAL 480 lines. If you already used PAL 50 Hz, the next
+  game asks once whether you can see the 576-line picture (A keeps it).
   mouse_deadzone=8000 (1000-24000): raise it if the pointer creeps on its own
   (worn sticks). mouse_speed=100 (percent). The mouse also learns where your
   right stick rests when a game starts - don't touch it while it loads.

@@ -42,6 +42,7 @@ typedef struct {
     int  picture_lines;         /* picture_lines= (fit mode) */
     int  picture_shift;         /* picture_shift= (sharp mode) */
     int  video_pal;             /* video=pal50 */
+    int  pal_lines;             /* pal_lines=576 or 480; 0: not chosen yet (576 is tried and asked) */
     int  mouse_deadzone;        /* mouse_deadzone= */
     int  mouse_speed;           /* mouse_speed= (percent) */
     char kick_a500[64];         /* kick_a500= ROM file for A500 games, "" = automatic */

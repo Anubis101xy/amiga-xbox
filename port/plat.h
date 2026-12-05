@@ -10,6 +10,12 @@ extern "C" {
  * 50 Hz output even on an NTSC console (until the game list starts again). */
 void plat_video_start(int pal);
 void plat_video_set_pal(int pal);
+/* PAL 50 Hz as 576 lines (the kernel's 640x576 PAL mode, every Amiga line
+ * exactly two TV lines) or 480 lines (the encoder fits them to the TV).
+ * Takes effect at the next plat_video_start / plat_video_set_pal. */
+void plat_video_set_pal_lines(int lines);
+/* TV lines the picture can use now: 240, or 288 in PAL 576-line mode */
+int  plat_screen_lines(void);
 int  plat_video_is_pal(void);
 int  plat_video_pal_possible(void);
 /* Shows one Amiga frame: h picture lines of w (320 or 640) pixels, as

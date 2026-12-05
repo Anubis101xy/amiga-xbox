@@ -221,6 +221,8 @@ void graphics_leave(void)
 void switch_to_hw_sdl(int first_time)
 {
     (void)first_time;
+    if (cfg.pal_lines != 480 && cfg.pal_lines != 576) cfg.pal_lines = 0;
+    plat_video_set_pal_lines(cfg.pal_lines == 576 ? 576 : 480);
     plat_video_start(cfg.video_pal == 1);
     graphics_init();
     plat_log("core set up, starting the Amiga");
@@ -246,7 +248,15 @@ static int view_top, view_h;             /* rows of prSDLScreen on the TV (0: no
 static int view_raw0, view_raw1;         /* the picture lines the view was made for */
 static int smaller_frames;
 
-static int tv_lines(void) { return screen_sharp ? 240 : screen_lines; }
+/* TV lines for the picture: all of them in sharp mode, picture_lines (of
+ * 240) in fit mode - the same share of the screen in the PAL 576-line mode,
+ * where there are 288 */
+static int tv_lines(void)
+{
+    int full = plat_screen_lines();
+    if (screen_sharp) return full;
+    return full == 240 ? screen_lines : (screen_lines * full / 240) & ~1;
+}
 
 /* The view for picture rows [r0, r1): tv_lines() rows around a small
  * picture; a taller one whole (fit) or cropped to 240 (sharp). */
@@ -309,7 +319,7 @@ static const uint16_t *view_pixels(void)
     return (const uint16_t *)((const uint8_t *)prSDLScreen->pixels + view_top * prSDLScreen->pitch);
 }
 
-static void switch_tv_signal(int pal);
+static void switch_tv_signal(int to);
 static unsigned long frames_shown;
 
 /* ---- short messages over the game ("Saved to slot 1") */
@@ -400,7 +410,7 @@ static void keyboard_input(uint32_t b, uint32_t prev, int lx, int ly)
 static void refresh_overlay(void)
 {
     osd_ovl_clear();
-    if (kb_open) vkbd_draw(kb_down, kb_pressing >= 0);
+    if (kb_open) vkbd_draw(kb_down, kb_pressing >= 0, plat_screen_lines());
     if (toast_frames > 0) osd_ovl_toast(toast_msg);
 }
 
@@ -413,11 +423,28 @@ static void present(void)
     screen_set_overlay(o, top, rows);
     plat_present(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch, tv_lines());
     screen_set_overlay(NULL, 0, 0);
-    /* PAL 50 Hz chosen in the Settings screen: try it a second in, and ask */
-    if (cfg.video_pal == 2 && frames_shown >= 50) {
-        osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
-        switch_tv_signal(1);
+    /* PAL 50 Hz chosen in the Settings screen, or PAL from before 576 lines
+     * were there: try it a second in, and ask */
+    if ((cfg.video_pal == 2 || (cfg.video_pal == 1 && !cfg.pal_lines)) && frames_shown >= 50) {
+        switch_tv_signal(cfg.pal_lines ? cfg.pal_lines : 576);
+        refresh_overlay();
     }
+}
+
+/* Shows a menu window over the (paused) game: drawn into the overlay, so
+ * its text is sharp whatever the picture's size, and changes to the
+ * picture show behind it straight away. refresh_overlay() afterwards puts
+ * back what was over the game. */
+static void show_menu(const char *title, const char *const *items, int n, int sel, const char *hint)
+{
+    if (!view_h) update_view();
+    osd_ovl_clear();
+    osd_ovl_menu(title, items, n, sel, hint, plat_screen_lines());
+    int top, rows;
+    const uint16_t *o = osd_ovl_rows(&top, &rows);
+    screen_set_overlay(o, top, rows);
+    plat_present(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch, tv_lines());
+    screen_set_overlay(NULL, 0, 0);
 }
 
 void black_screen_now(void)
@@ -726,13 +753,25 @@ static void insert_disk(int k)
     plat_log("disk change: DF0 = %s", uae4all_image_file0);
 }
 
-/* Switches the TV signal and asks to keep it: if A isn't pressed within ten
- * seconds (say the TV shows nothing), it goes back on its own. */
-static void switch_tv_signal(int pal)
+/* the TV signal now: 0 the console's own, or PAL 50 Hz's 576 / 480 lines */
+static int tv_signal(void) { return !plat_video_is_pal() ? 0 : plat_screen_lines() == 288 ? 576 : 480; }
+
+static void set_tv_signal(int to)
 {
-    int was = plat_video_is_pal();
-    plat_video_set_pal(pal);
-    if (!pal) {
+    if (to) plat_video_set_pal_lines(to);
+    plat_video_set_pal(to != 0);
+    if (view_h) set_view(view_raw0, view_raw1);     /* frame the picture for the new lines */
+    refresh_overlay();
+}
+
+/* Switches the TV signal (0: the console's own, 576 or 480: PAL 50 Hz with
+ * that many lines) and asks to keep a PAL one: if A isn't pressed within
+ * ten seconds (say the TV shows nothing), it goes back on its own. */
+static void switch_tv_signal(int to)
+{
+    int was = tv_signal();
+    set_tv_signal(to);
+    if (!to) {
         if (cfg.save_setting) cfg.save_setting("video", "own");
         return;
     }
@@ -741,23 +780,30 @@ static void switch_tv_signal(int pal)
         char line[48];
         snprintf(line, sizeof line, "Press A to keep it (%d)", 10 - (int)((now - start) / 1000000u));
         const char *items[2] = {"Can you see this?", line};
-        osd_draw_menu("PAL 50 Hz picture", items, 2, -1, "B: go back");
-        plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch(), tv_lines());
+        show_menu(to == 576 ? "PAL 50 Hz, 576 lines" : "PAL 50 Hz, 480 lines", items, 2, -1, "B: go back");
         plat_sleep_us(30000);
         plat_read_pads(pads);
         if (!(pads[0].buttons & PAD_A)) held = 0;
         else if (!held) {
-            if (cfg.save_setting) cfg.save_setting("video", "pal50");
+            if (cfg.save_setting) {
+                cfg.save_setting("video", "pal50");
+                cfg.save_setting("pal_lines", to == 576 ? "576" : "480");
+            }
             cfg.video_pal = 1;
-            plat_log("tv: PAL 50 Hz kept");
+            cfg.pal_lines = to;
+            plat_log("tv: PAL 50 Hz, %d lines kept", to);
             return;
         }
         if (pads[0].buttons & PAD_B) break;
     }
-    plat_log("tv: PAL 50 Hz not confirmed, going back");
-    plat_video_set_pal(was);
+    plat_log("tv: PAL 50 Hz, %d lines not confirmed, going back", to);
+    set_tv_signal(was);
     if (cfg.video_pal == 2 && cfg.save_setting) cfg.save_setting("video", "own");   /* tried from Settings */
-    cfg.video_pal = was;
+    if (!cfg.pal_lines) {                /* 576 tried on its own: stay at 480, don't ask again */
+        cfg.pal_lines = 480;
+        if (cfg.save_setting) cfg.save_setting("pal_lines", "480");
+    }
+    cfg.video_pal = was != 0;
 }
 
 static void save_menu_settings(int mouse_changed, int picture_changed)
@@ -784,7 +830,6 @@ static void ingame_menu(void)
     int sel = 0;
     pause_sound();
     if (!view_h) update_view();
-    osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
 
     uint32_t prev = pads[0].buttons, held_since = 0;
     int mouse_changed = 0, picture_changed = 0;
@@ -801,10 +846,10 @@ static void ingame_menu(void)
         if (!screen_shift) snprintf(screen_line, sizeof screen_line, "Picture: %s  <up  down>", mode);
         else snprintf(screen_line, sizeof screen_line, "Picture: %s, %s %d <up down>", mode,
                       screen_shift > 0 ? "up" : "down", screen_shift > 0 ? screen_shift : -screen_shift);
-        if (screen_sharp) snprintf(size_line, sizeof size_line, "Picture height: 240 (sharp)");
-        else snprintf(size_line, sizeof size_line, "Picture height  <- +>  %d", screen_lines);
-        const char *tv_line = !plat_video_pal_possible() ? "TV signal: console's own"
-                            : plat_video_is_pal() ? "TV signal: PAL 50 Hz" : "TV signal: console's own";
+        if (screen_sharp) snprintf(size_line, sizeof size_line, "Picture height: %d (sharp)", tv_lines());
+        else snprintf(size_line, sizeof size_line, "Picture height  <- +>  %d", tv_lines());
+        const char *tv_line = tv_signal() == 576 ? "TV signal: PAL 50 Hz, 576 lines"
+                            : tv_signal() == 480 ? "TV signal: PAL 50 Hz, 480 lines" : "TV signal: console's own";
         /* mouse speed as a slider: 10-400%, ten steps of the bar */
         char mouse_line[48], bar[11];
         int fill = (cfg.mouse_speed - 10) * 10 / 390;
@@ -820,8 +865,7 @@ static void ingame_menu(void)
         const char *keys_line = kb_open ? "Hide the keyboard" : "Keyboard (or click left stick)";
         const char *items[M_COUNT] = {"Back to the game", save_line, load_line, keys_line, disk_line, mouse_line,
                                       screen_line, size_line, tv_line, "Reset the Amiga", "Quit to the game list"};
-        osd_draw_menu(cfg.name, items, M_COUNT, sel, "A choose   B back");
-        plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch(), tv_lines());
+        show_menu(cfg.name, items, M_COUNT, sel, "A choose   B back");
 
         plat_sleep_us(16000);
         plat_read_pads(pads);
@@ -851,25 +895,23 @@ static void ingame_menu(void)
         if (sel == M_SCREEN && (pressed & (PAD_LEFT | PAD_RIGHT))) {
             /* move the picture: left = up, right = down (sharp: which lines
              * are cut; fit: where it sits in its border) */
-            int lim = screen_sharp ? 40 : (240 - screen_lines) / 2;
+            int lim = screen_sharp ? 40 : (plat_screen_lines() - tv_lines()) / 2;
             screen_shift += (pressed & PAD_LEFT) ? 2 : -2;
             if (screen_shift > lim) screen_shift = lim;
             if (screen_shift < -lim) screen_shift = -lim;
             screen_set_offset(screen_sharp ? 0 : screen_shift);
             set_view(view_raw0, view_raw1);
-            osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
             picture_changed = 1;
         }
         if (sel == M_SIZE && !screen_sharp && (pressed & (PAD_LEFT | PAD_RIGHT))) {
             screen_lines += (pressed & PAD_RIGHT) ? 2 : -2;
             if (screen_lines < 160) screen_lines = 160;
             if (screen_lines > 240) screen_lines = 240;
-            int lim = (240 - screen_lines) / 2;   /* less room to move a bigger picture */
+            int lim = (plat_screen_lines() - tv_lines()) / 2;   /* less room to move a bigger picture */
             if (screen_shift > lim) screen_shift = lim;
             if (screen_shift < -lim) screen_shift = -lim;
             screen_set_offset(screen_shift);
             set_view(view_raw0, view_raw1);
-            osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
             picture_changed = 1;
         }
         if (pressed & PAD_UP)   sel = (sel + M_COUNT - 1) % M_COUNT;
@@ -906,7 +948,8 @@ static void ingame_menu(void)
                 break;
             }
             if (sel == M_TV && plat_video_pal_possible()) {
-                switch_tv_signal(!plat_video_is_pal());
+                /* the console's own -> PAL 576 lines -> PAL 480 lines -> ... */
+                switch_tv_signal(tv_signal() == 0 ? 576 : tv_signal() == 576 ? 480 : 0);
                 continue;                    /* back to the menu, in the new mode */
             }
             if (sel == M_RESET) { uae_reset(); break; }
@@ -929,6 +972,7 @@ static void ingame_menu(void)
     prev_buttons = pads[0].buttons;
     notice_screen_contents_lost();
     timing_reset = true;
+    refresh_overlay();                   /* the keyboard or a message again */
     resume_sound();
 }
 
@@ -997,10 +1041,7 @@ static void crash_screen(void)
         "in the Amiga Xbox folder.",
     };
     if (!prSDLScreen) return;
-    if (!view_h) update_view();
-    osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
-    osd_draw_menu("The emulator crashed", lines, 2, -1, "A: back to the game list");
-    plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch(), tv_lines());
+    show_menu("The emulator crashed", lines, 2, -1, "A: back to the game list");
     plat_pad pads[4];
     for (int held = 1;;) {      /* wait for the buttons to be let go first */
         plat_read_pads(pads);

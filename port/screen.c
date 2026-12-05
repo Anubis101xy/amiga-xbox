@@ -9,7 +9,9 @@
 #include <string.h>
 
 #define SW 640
-#define SH 480
+static int SH = 480;                 /* 480, or 576 in the PAL 576-line mode */
+
+void screen_set_height(int lines) { SH = lines == 576 ? 576 : 480; }
 
 /* average of two pairs of RGB565 pixels packed in 32 bits (exact when the
  * two are the same, so flat colours don't get stripes) */

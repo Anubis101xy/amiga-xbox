@@ -36,6 +36,7 @@ int main(int argc, char **argv)
     c.picture_sharp = getenv("AMIGA_SHARP") != NULL;
     c.picture_shift = getenv("AMIGA_SHIFT") ? atoi(getenv("AMIGA_SHIFT")) : 0;
     c.trace = getenv("AMIGA_TRACE") != NULL;
+    if (getenv("AMIGA_PAL")) { c.video_pal = 1; c.pal_lines = atoi(getenv("AMIGA_PAL")); }   /* 576 or 480 */
     if (getenv("AMIGA_STATE")) strncpy(c.state_base, getenv("AMIGA_STATE"), EMU_PATH - 1);
     strcpy(c.name, "host test");
     emu_run(&c);

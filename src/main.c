@@ -20,7 +20,7 @@
 #include "lists.h"
 
 #define APP_NAME    "Amiga Xbox"
-#define APP_VERSION "0.5 test"
+#define APP_VERSION "0.6 test"
 
 #define SETTINGS_PATH "D:\\amiga-xbox.ini"
 #define LOG_PATH      "D:\\amiga-xbox.log"
@@ -520,7 +520,7 @@ enum {
 static const char *opt_name(const opt_t *o, int i, char *buf, size_t n)
 {
     static const char *picture[] = {"Fit the whole picture", "Sharp (may cut edges)"};
-    static const char *tv[] = {"The console's own", "PAL 50 Hz (asks first)"};
+    static const char *tv[] = {"The console's own", "PAL 50 Hz, 576 lines", "PAL 50 Hz, 480 lines"};
     static const char *floppy[] = {"Like a real drive", "2x faster", "4x faster", "8x faster"};
     static const char *onoff[] = {"On", "Off"};
     static const char *model[] = {"A500", "A1200"};
@@ -668,7 +668,7 @@ static void settings_screen(void)
         CHOICE(S_PICTURE, "Picture", 2, "Sharp doubles every line exactly; fit shows all of a tall screen."),
         SLIDER(S_LINES, "Picture height (fit)", 160, 240, 2, "Lower it if your TV cuts off the top and bottom."),
         SLIDER(S_SHIFT, "Picture position", -40, 40, 2, "Moves the picture up or down (also live in a game's Start menu)."),
-        CHOICE(S_TV, "TV signal in games", 2, "PAL 50 Hz suits PAL games; the next game checks you can see it."),
+        CHOICE(S_TV, "TV signal in games", 3, "PAL 50 Hz for PAL games; 576 lines shows every Amiga line exactly."),
         CHOICE(S_KICK500, "A500 Kickstart", nkick + 1, "Used for A500 (floppy) games, unless a game has its own."),
         CHOICE(S_KICK1200, "A1200 Kickstart", nkick + 1, "Used for AGA games and hard disk images (.hdf)."),
         CHOICE(S_FLOPPY, "Floppy speed", 4, "Faster loading; a few games need a real drive's speed."),
@@ -685,7 +685,7 @@ static void settings_screen(void)
         case S_PICTURE:     o[i].value = settings.picture_sharp ? 1 : 0; break;
         case S_LINES:       o[i].value = settings.picture_lines; break;
         case S_SHIFT:       o[i].value = settings.picture_shift; break;
-        case S_TV:          o[i].value = settings.video_pal ? 1 : 0; break;
+        case S_TV:          o[i].value = !settings.video_pal ? 0 : settings.pal_lines == 480 ? 2 : 1; break;
         case S_KICK500:     o[i].value = kick_index(settings.kick_a500); break;
         case S_KICK1200:    o[i].value = kick_index(settings.kick_a1200); break;
         case S_FLOPPY:      o[i].value = settings.floppy_speed >= 800 ? 3 : settings.floppy_speed >= 400 ? 2 :
@@ -695,7 +695,7 @@ static void settings_screen(void)
         case S_FILTER:      o[i].value = settings.sound_filter_off ? 1 : 0; break;
         }
     }
-    int was_pal = settings.video_pal, osel = 0;
+    int was_pal = settings.video_pal, was_lines = settings.pal_lines, osel = 0;
     for (;;) {
         int r = run_options("Settings", o, n, &osel, NULL);
         for (int i = 0; i < n; i++) {
@@ -706,7 +706,14 @@ static void settings_screen(void)
             case S_PICTURE:     settings.picture_sharp = v; break;
             case S_LINES:       settings.picture_lines = v; break;
             case S_SHIFT:       settings.picture_shift = v; break;
-            case S_TV:          settings.video_pal = !v ? 0 : was_pal ? was_pal : 2; break;
+            case S_TV: {
+                /* PAL as before stays on; anything new is tried and asked
+                 * about when the next game starts */
+                int lines = v == 2 ? 480 : 576;
+                settings.video_pal = !v ? 0 : was_pal == 1 && lines == was_lines ? 1 : 2;
+                if (v) settings.pal_lines = lines;
+                break;
+            }
             case S_KICK500:     str_copy(settings.kick_a500, sizeof settings.kick_a500, v ? roms[kick_list[v - 1]].file : ""); break;
             case S_KICK1200:    str_copy(settings.kick_a1200, sizeof settings.kick_a1200, v ? roms[kick_list[v - 1]].file : ""); break;
             case S_FLOPPY:      settings.floppy_speed = 100 << v; break;

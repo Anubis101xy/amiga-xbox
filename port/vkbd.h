@@ -13,8 +13,9 @@ int  vkbd_key(void);        /* the selected key: Amiga raw code or VK_PAGE */
 void vkbd_page(void);       /* keyboard <-> keypad */
 void vkbd_flip_side(void);  /* bottom <-> top of the screen */
 int  vkbd_is_modifier(int code);   /* shift, caps lock, ctrl, alt, Amiga */
-/* down[code]: keys to show as held; pressing: A is held on the cursor */
-void vkbd_draw(const unsigned char *down, int pressing);
+/* down[code]: keys to show as held; pressing: A is held on the cursor;
+ * lines: the screen's TV lines (240 or 288) */
+void vkbd_draw(const unsigned char *down, int pressing, int lines);
 
 #ifdef __cplusplus
 }

@@ -41,6 +41,8 @@ typedef struct {
     int  picture_lines;   /* fit mode: TV lines used, in Amiga lines (160-240) */
     int  picture_shift;   /* sharp mode: move the picture up (+) or down (-) */
     int  video_pal;       /* 1: PAL 50 Hz output while the emulator runs, 2: try it (asks first) */
+    int  pal_lines;       /* PAL 50 Hz as 576 or 480 lines; 0: not chosen yet (PAL starts
+                             at 480 and 576 is tried and asked about) */
     int  mouse_deadzone;  /* right stick: how far to push before the pointer moves (of 32767) */
     int  mouse_speed;     /* right stick: pointer speed, percent */
     int  trace;           /* 1: log the first emulator traps and hard disk reads */
