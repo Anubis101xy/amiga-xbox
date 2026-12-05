@@ -298,6 +298,8 @@ static void scan_dir(const char *dir, int depth)
         }
         int t = type_from_name(fd.cFileName);
         if (t < 0 || nfound >= MAX_GAMES) continue;
+        /* WHDLoad's boot disk (_whdload.hdf, whdload.hdf) isn't a game */
+        if (t == GAME_HARDDISK && (fd.cFileName[0] == '_' || !str_icmp(fd.cFileName, "whdload.hdf"))) continue;
         game_t *g = &found[nfound++];
         memset(g, 0, sizeof *g);
         str_copy(g->path, sizeof g->path, full);

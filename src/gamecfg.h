@@ -29,3 +29,5 @@ bool gamecfg_is_auto(const game_cfg_t *c);
 /* Where the game's save states and screenshots go, without an extension:
  * D:\saves\<name>_<crc> (the folder is made if missing). */
 void gamecfg_state_base(const game_t *g, char *out, size_t n);
+/* "<start of the name>_<crc of the path>": a game's own short file name */
+void gamecfg_stem(const game_t *g, char *out, size_t n);

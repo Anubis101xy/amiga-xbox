@@ -51,6 +51,10 @@ typedef struct {
     /* Save states and screenshots: <state_base>.st1-4, .shot (no extension here) */
     char state_base[EMU_PATH];
 
+    /* A WHDLoad game unpacked from its .lha, shown in the Amiga as the
+     * drive Game: ("" = none) */
+    char game_dir[EMU_PATH];
+
     /* A folder on the Xbox shown in the Amiga as a drive ("" = none) */
     char shared_dir[EMU_PATH];
     char shared_name[32];  /* its volume name, e.g. "Sandbox" */

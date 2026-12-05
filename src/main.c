@@ -18,9 +18,10 @@
 #include "options.h"
 #include "picture.h"
 #include "lists.h"
+#include "whd.h"
 
 #define APP_NAME    "Amiga Xbox"
-#define APP_VERSION "0.6 test"
+#define APP_VERSION "0.7 test"
 
 #define SETTINGS_PATH "D:\\amiga-xbox.ini"
 #define LOG_PATH      "D:\\amiga-xbox.log"
@@ -532,7 +533,7 @@ static const char *opt_name(const opt_t *o, int i, char *buf, size_t n)
     static const char *std[] = {"PAL 50 Hz", "NTSC 60 Hz"};
     static const char *joy[] = {"Port 2 (normal)", "Port 1 (mouse port)"};
     const game_t *g = opt_game;
-    int hd = g && g->type == GAME_HARDDISK;
+    int hd = g && (g->type == GAME_HARDDISK || g->type == GAME_WHDLOAD);
     int m = opt_model >= 0 ? opt_model : g ? launch_auto_model(g) : 0;
     switch (o->id) {
     case S_MOUSE_SPEED: snprintf(buf, n, "%d%%", i); return buf;
@@ -599,7 +600,7 @@ static const char *opt_name(const opt_t *o, int i, char *buf, size_t n)
         return buf;
     case G_JOY: return joy[i];
     case G_DH0: case G_DH1: case G_DH2: case G_DH3:
-        if (o->kind == OPT_TEXT) return "This game";
+        if (o->kind == OPT_TEXT) return g && g->type == GAME_WHDLOAD ? "WHDLoad boot disk" : "This game";
         if (!i) return "None";
         {
             const char *path = games[hdf_list[i - 1]].path, *slash = strrchr(path, '\\');
@@ -758,7 +759,7 @@ static bool game_options_screen(const game_t *g)
     gamecfg_load(g, &gc);
     opt_game = g;
     opt_model = gc.model;
-    bool hd = g->type == GAME_HARDDISK;
+    bool hd = g->type == GAME_HARDDISK || g->type == GAME_WHDLOAD;
     opt_t o[] = {
         CHOICE(G_MODEL, "Amiga", 3, "A500: 68000, ECS. A1200: 68020, AGA."),
         CHOICE(G_KICK, "Kickstart", nkick + 1, "Which Kickstart ROM this game starts with."),
@@ -795,7 +796,11 @@ static bool game_options_screen(const game_t *g)
         case G_SANDBOX: o[i].value = gc.sandbox + 1; break;
         case G_DH0: case G_DH1: case G_DH2: case G_DH3:
             o[i].value = hdf_index(gc.hd[o[i].id - G_DH0]);
-            if (o[i].id == G_DH0 && hd) { o[i].kind = OPT_TEXT; o[i].help = "A hard disk game is always DH0:."; }
+            if (o[i].id == G_DH0 && hd) {
+                o[i].kind = OPT_TEXT;
+                o[i].help = g->type == GAME_WHDLOAD ? "WHDLoad games start from _whdload.hdf; the game is Game:."
+                                                    : "A hard disk game is always DH0:.";
+            }
             break;
         }
     }
@@ -846,6 +851,28 @@ static bool game_options_screen(const game_t *g)
 }
 
 /* ------------------------------------------------------------ main */
+
+/* WHDLoad .lha: unpacked the first time, with a progress window */
+static void unpack_progress(int pct, void *data)
+{
+    static uint32_t last;
+    uint32_t now = SDL_GetTicks();
+    if (now - last < 100 && pct < 100) return;
+    last = now;
+    char line[48];
+    snprintf(line, sizeof line, "%d%%", pct);
+    request("Unpacking the WHDLoad game...", line, (const char *)data);
+    draw_all();
+    flip();
+}
+
+static bool unpack_whdload(const game_t *g, const char *dir, char *problem, size_t n)
+{
+    unpack_progress(0, "(only the first time)");
+    bool ok = whd_prepare(g, dir, problem, n, unpack_progress, "(only the first time)");
+    show_request = false;
+    return ok;
+}
 
 static void move_sel(int delta)
 {
@@ -998,7 +1025,9 @@ int main(void)
                 emu_config c;
                 char runs[48], problem[48];
                 const game_t *g = &games[cur_game()];
-                if (launch_plan(g, selected_cfg(), &c, runs, sizeof runs, problem, sizeof problem)) {
+                bool ready = launch_plan(g, selected_cfg(), &c, runs, sizeof runs, problem, sizeof problem);
+                if (ready && g->type == GAME_WHDLOAD) ready = unpack_whdload(g, c.game_dir, problem, sizeof problem);
+                if (ready) {
                     log_printf("start: %s (%s)", g->path, runs);
                     lists_played(cur_game());
                     emu_run(&c);                   /* only comes back if the core stops */

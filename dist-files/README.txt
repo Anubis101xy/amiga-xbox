@@ -1,4 +1,4 @@
-Amiga Xbox - test build 0.6
+Amiga Xbox - test build 0.7
 
 An Amiga emulator for the original Xbox (in progress).
 https://github.com/Anubis101xy/amiga-xbox
@@ -19,8 +19,19 @@ Which Amiga a game runs on
   .hdf hard disk      enhanced A1200: 68020 at double speed, AGA, 2 MB chip
                       + 8 MB fast RAM, newest A1200 Kickstart (3.2 first)
   Numbered disks (Game_1, Game_2 / Disk01, Disk02) show as one game.
-  WHDLoad: start the games .hdf made by Build-AmigaXbox.ps1.
+  .lha WHDLoad game   A1200 with 8 MB fast RAM, Kickstart 3.1 (see WHDLoad)
   All of this can be changed per game with X (Options).
+
+WHDLoad games (.lha)
+  Put the .lha files in your games folder as they are, and copy
+  _whdload.hdf from WinUAEX (its own folder) next to default.xbe - it has
+  WHDLoad and the Kickstart files WHDLoad uses. The first start unpacks the
+  game into the 'whdload' folder next to default.xbe (kept, so saves and
+  high scores stay); after that it starts straight away. The game is the
+  drive Game: and _whdload.hdf starts it like WinUAEX did (hold A while it
+  boots for the docs menu, the right trigger - left mouse button - for
+  WHDLoad's options). It wants a 3.1 A1200 Kickstart (kick40068) in roms:
+  on 3.2 it asks for workbench.library.
 
 Hard drives
   Every .hdf in your game folders can be put in a game's drives with X:
@@ -102,4 +113,5 @@ Settings
   amiga-xbox.log is written each run and helps if something goes wrong.
 
 Licence: GPL version 2 or later (LICENSE). Emulation by UAE4All2 (GPL v2).
-The Topaz font is by dMG/t!s^dS!, see LICENSE-Topaz.txt.
+The Topaz font is by dMG/t!s^dS!, see LICENSE-Topaz.txt. LhA unpacking by
+lhasa (Simon Howard, ISC licence), see LICENSE-lhasa.txt.

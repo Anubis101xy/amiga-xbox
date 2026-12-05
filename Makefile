@@ -6,7 +6,14 @@ NXDK_CXX = y
 # Launcher menu
 MENU_SRCS = $(CURDIR)/src/main.c $(CURDIR)/src/gfx.c $(CURDIR)/src/library.c $(CURDIR)/src/util.c \
             $(CURDIR)/src/gamecfg.c $(CURDIR)/src/options.c $(CURDIR)/src/picture.c $(CURDIR)/src/lists.c \
-            $(CURDIR)/src/launch.c
+            $(CURDIR)/src/launch.c $(CURDIR)/src/whd.c $(LHASA_SRCS)
+
+# LhA unpacking for WHDLoad .lha games (lhasa, ISC licence: ext/lhasa/COPYING.md)
+LHASA = $(CURDIR)/ext/lhasa
+LHASA_SRCS = $(addprefix $(LHASA)/, crc16.c ext_header.c lha_decoder.c lha_endian.c lha_file_header.c \
+             lha_input_stream.c lha_basic_reader.c lha_reader.c macbinary.c null_decoder.c lh1_decoder.c \
+             lh5_decoder.c lh6_decoder.c lh7_decoder.c lhx_decoder.c lk7_decoder.c lz5_decoder.c \
+             lzs_decoder.c pm1_decoder.c pm2_decoder.c lha_arch_amigaxbox.c)
 
 # Glue between the menu, the Xbox and the emulator core
 PORT_SRCS = $(CURDIR)/port/glue.cpp $(CURDIR)/port/compat_cpp.cpp $(CURDIR)/port/osd.c $(CURDIR)/port/vkbd.c \

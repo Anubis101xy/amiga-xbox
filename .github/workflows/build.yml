@@ -33,6 +33,7 @@ jobs:
           cp bin/default.xbe "dist/Amiga Xbox/"
           cp dist-files/README.txt "dist/Amiga Xbox/"
           cp fonts/LICENSE-Topaz.txt LICENSE "dist/Amiga Xbox/"
+          cp ext/lhasa/COPYING.md "dist/Amiga Xbox/LICENSE-lhasa.txt"
           cd dist && zip -r ../AmigaXbox.zip "Amiga Xbox"
 
       - name: Upload build

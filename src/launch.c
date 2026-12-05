@@ -1,5 +1,6 @@
 /* Picks the Amiga model, Kickstart and settings for a game. */
 #include "launch.h"
+#include "whd.h"
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -82,8 +83,9 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
     c->save_setting = settings_save_value;
     c->slow_kb = -1;
 
-    if (g->type == GAME_WHDLOAD) {
-        snprintf(problem, prob_n, "WHDLoad .lha: use a games .hdf");
+    char boot[MAX_PATH];
+    if (g->type == GAME_WHDLOAD && !whd_boot_disk(boot, sizeof boot)) {
+        snprintf(problem, prob_n, "Needs WinUAEX's _whdload.hdf");
         return false;
     }
     if (ends_with_i(g->path, ".ipf") || ends_with_i(g->path, ".7z")) {
@@ -98,6 +100,11 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
         c->cpu_speed = 1;
         c->hires = 1;
         str_copy(c->hard[c->nhard++], EMU_PATH, g->path);
+    } else if (g->type == GAME_WHDLOAD) {      /* A1200 with fast RAM to preload into */
+        c->fast_mb = 8;
+        c->cpu_speed = 1;
+        str_copy(c->hard[c->nhard++], EMU_PATH, boot);
+        whd_game_dir(g, c->game_dir, sizeof c->game_dir);
     } else {
         c->ndisks = g->ndisks > EMU_MAX_DISKS ? EMU_MAX_DISKS : g->ndisks;
         for (int k = 0; k < c->ndisks; k++) str_copy(c->disks[k], EMU_PATH, library_disk_path(g, k));
@@ -106,7 +113,7 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
     /* the game's own options */
     if (gc->model != GC_AUTO && gc->model != model) {
         model = gc->model;
-        if (g->type != GAME_HARDDISK) c->fast_mb = 0;
+        if (g->type != GAME_HARDDISK && g->type != GAME_WHDLOAD) c->fast_mb = 0;
     }
     if (gc->cpu_speed != GC_AUTO) c->cpu_speed = gc->cpu_speed;
     if (gc->chip_kb != GC_AUTO) c->chip_kb = gc->chip_kb;
@@ -116,7 +123,9 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
     if (gc->ntsc != GC_AUTO) c->ntsc = gc->ntsc;
     if (gc->drives != GC_AUTO) c->drives = gc->drives;
     c->joy_port = gc->joy_port;
-    for (int i = g->type == GAME_HARDDISK ? 1 : 0; i < 4 && c->nhard < 4; i++) {
+    /* DH0: is the game itself (or WHDLoad's boot disk); the options add DH1: on */
+    bool own_dh0 = g->type == GAME_HARDDISK || g->type == GAME_WHDLOAD;
+    for (int i = own_dh0 ? 1 : 0; i < 4 && c->nhard < 4; i++) {
         if (!gc->hd[i][0]) continue;
         bool dup = false;                      /* an image can only be opened once */
         for (int j = 0; j < c->nhard && !dup; j++) dup = !str_icmp(c->hard[j], gc->hd[i]);
@@ -134,6 +143,12 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
     }
 
     const rom_t *r = library_rom_by_file(gc->kick);
+    /* WinUAEX's WHDLoad boot disk is made for 3.1: on 3.2 it asks for
+     * workbench.library, which 3.2 keeps on disk */
+    if ((!r || r->encrypted) && g->type == GAME_WHDLOAD && model == 1 && !library_rom_by_file(settings.kick_a1200)) {
+        r = find_rom(40, "A1200");
+        if (!r) r = find_rom(39, "A1200");
+    }
     if (!r || r->encrypted) r = launch_auto_rom(model);
     if (!r) {
         snprintf(problem, prob_n, "Needs a %s Kickstart", model == 0 ? "1.3" : "3.x A1200");
@@ -147,8 +162,8 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
         str_copy(ks, sizeof ks, r->desc);
         char *sp = strchr(ks, ' ');
         if (sp) *sp = 0;                       /* "3.2 (47.96) A1200" -> "3.2" */
-        snprintf(runs_as, runs_n, "%s, Kickstart %s%s", model == 0 ? "A500" : "A1200", ks,
-                 gamecfg_is_auto(gc) ? "" : " *");
+        snprintf(runs_as, runs_n, "%s, Kickstart %s%s%s", model == 0 ? "A500" : "A1200", ks,
+                 g->type == GAME_WHDLOAD ? ", WHDLoad" : "", gamecfg_is_auto(gc) ? "" : " *");
     }
     return true;
 }

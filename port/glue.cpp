@@ -97,8 +97,16 @@ void reset_hdConf(void)
         plat_log("hd%d: %s, %ld bytes, %d surfaces%s%s", i, path[i], size, surfaces, err ? " - " : "", err ? err : "");
         if (!err) mounted_units++;
     }
-    /* a folder as a drive (the core's directory file system), after the
-     * hard drives so it never becomes the boot drive */
+    /* folders as drives (the core's directory file system), after the
+     * hard drives so they never become the boot drive: a WHDLoad game
+     * unpacked from its .lha as Game:, then the Sandbox */
+    if (cfg.game_dir[0] && mounted_units < 4) {
+        static char dir[EMU_PATH];
+        strcpy(dir, cfg.game_dir);
+        char *err = add_filesys_unit(currprefs.mountinfo, (char *)"Game", dir, 0, 0, 0, 0, 0);
+        plat_log("folder: %s as Game:%s%s", dir, err ? " - " : "", err ? err : "");
+        if (!err) mounted_units++;
+    }
     if (cfg.shared_dir[0] && mounted_units < 4) {
         static char dir[EMU_PATH], name[32];
         strcpy(dir, cfg.shared_dir);

@@ -32,7 +32,7 @@ bool gamecfg_is_auto(const game_cfg_t *c)
 
 /* "<start of the name>_<crc of the path>": short enough for the Xbox's
  * 42-character file names with an extension added */
-static void file_stem(const game_t *g, char *out, size_t n)
+void gamecfg_stem(const game_t *g, char *out, size_t n)
 {
     char base[32];
     size_t k = 0;
@@ -46,14 +46,14 @@ static void file_stem(const game_t *g, char *out, size_t n)
 static void cfg_path(const game_t *g, char *out, size_t n)
 {
     char stem[48];
-    file_stem(g, stem, sizeof stem);
+    gamecfg_stem(g, stem, sizeof stem);
     snprintf(out, n, "%s\\%s.cfg", CONFIG_DIR, stem);
 }
 
 void gamecfg_state_base(const game_t *g, char *out, size_t n)
 {
     char stem[48];
-    file_stem(g, stem, sizeof stem);
+    gamecfg_stem(g, stem, sizeof stem);
     static int made;                 /* the folder, once a run */
     if (!made++) {
 #ifdef NXDK
