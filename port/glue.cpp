@@ -36,6 +36,7 @@
 #include "plat.h"
 #include "screen.h"
 #include "osd.h"
+#include "vkbd.h"
 
 extern void real_main(int argc, char **argv);
 extern int moveY;                    /* drawing.cpp: first line drawn, from the top */
@@ -327,10 +328,79 @@ static void toast(const char *fmt, ...)
     refresh_overlay();
 }
 
+/* ---- on-screen keyboard (vkbd.c draws it): left stick click or the game
+ * menu opens it. D-pad/left stick move, A presses the key (held while A
+ * is), Shift/Ctrl/Alt/Amiga stay down until the next key, Caps Lock stays
+ * until pressed again, Black moves it to the top/bottom, B closes it. The
+ * mouse still works; the pad's joystick doesn't reach the game meanwhile. */
+static int kb_open, kb_pressing = -1, kb_dirx, kb_diry, kb_held;
+static int pad0_mute;                    /* until A and B are let go */
+static unsigned char kb_down[128];
+
+static void kb_key(int code, int up)
+{
+    record_key((code << 1) | (up ? 1 : 0));
+    kb_down[code] = !up;
+}
+
+static void kb_release_modifiers(void)
+{
+    for (int c = 0x60; c <= 0x67; c++)
+        if (kb_down[c] && c != VK_CAPS) kb_key(c, 1);
+}
+
+static void keyboard_show(int open)
+{
+    if (kb_open == open) return;
+    kb_open = open;
+    if (!open) {
+        if (kb_pressing >= 0) kb_key(kb_pressing, 1);
+        kb_pressing = -1;
+        kb_release_modifiers();
+        pad0_mute = 1;
+    }
+    kb_dirx = kb_diry = kb_held = 0;
+    refresh_overlay();
+    plat_log("keyboard: %s", open ? "open" : "closed");
+}
+
+static void keyboard_input(uint32_t b, uint32_t prev, int lx, int ly)
+{
+    int changed = 0;
+    int dx = ((b & PAD_RIGHT) || lx > 16000) - ((b & PAD_LEFT) || lx < -16000);
+    int dy = ((b & PAD_DOWN) || ly > 16000) - ((b & PAD_UP) || ly < -16000);
+    if (dx != kb_dirx || dy != kb_diry) {          /* a new direction: move now */
+        kb_dirx = dx;
+        kb_diry = dy;
+        kb_held = 0;
+        if (dx || dy) { vkbd_move(dx, dy); changed = 1; }
+    } else if ((dx || dy) && ++kb_held >= 18 && (kb_held - 18) % 4 == 0) {   /* held: repeat */
+        vkbd_move(dx, dy);
+        changed = 1;
+    }
+    if ((b & PAD_A) && !(prev & PAD_A)) {
+        int code = vkbd_key();
+        if (code == VK_PAGE) vkbd_page();
+        else if (vkbd_is_modifier(code)) kb_key(code, kb_down[code]);   /* down / up again */
+        else { kb_key(code, 0); kb_pressing = code; }
+        changed = 1;
+    }
+    if (!(b & PAD_A) && kb_pressing >= 0) {
+        kb_key(kb_pressing, 1);
+        kb_pressing = -1;
+        kb_release_modifiers();
+        changed = 1;
+    }
+    if ((b & PAD_BLACK) && !(prev & PAD_BLACK)) { vkbd_flip_side(); changed = 1; }
+    if ((b & PAD_B) && !(prev & PAD_B)) keyboard_show(0);
+    else if (changed) refresh_overlay();
+}
+
 /* Draws what goes over the game again: called when any of it changes. */
 static void refresh_overlay(void)
 {
     osd_ovl_clear();
+    if (kb_open) vkbd_draw(kb_down, kb_pressing >= 0);
     if (toast_frames > 0) osd_ovl_toast(toast_msg);
 }
 
@@ -461,6 +531,7 @@ void read_joystick(int nr, unsigned int *dir, int *button)
     int first = cfg.joy_port ? 1 : 0;
     const plat_pad *p = nr == first ? &pads[0] : &pads[1];
     if (!p->connected) return;
+    if (p == &pads[0] && (kb_open || pad0_mute)) return;   /* the pad is on the keyboard */
     const int dead = 12000;
     int left = (p->buttons & PAD_LEFT) || p->lx < -dead;
     int right = (p->buttons & PAD_RIGHT) || p->lx > dead;
@@ -535,8 +606,12 @@ void handle_events(void)
     key_edge(b, prev_buttons, PAD_X, AK_SPC);
     key_edge(b, prev_buttons, PAD_Y, AK_RET);
     key_edge(b, prev_buttons, PAD_BACK, AK_ESC);
-    key_edge(b, prev_buttons, PAD_BLACK, AK_F1);
+    if (!kb_open) key_edge(b, prev_buttons, PAD_BLACK, AK_F1);   /* moves the keyboard */
     key_edge(b, prev_buttons, PAD_WHITE, AK_F2);
+
+    if (pad0_mute && !(b & (PAD_A | PAD_B))) pad0_mute = 0;
+    if ((b & PAD_LSTICK) && !(prev_buttons & PAD_LSTICK)) keyboard_show(!kb_open);
+    else if (kb_open) keyboard_input(b, prev_buttons, pads[0].lx, pads[0].ly);
 
     bool open_menu = (b & PAD_START) && !(prev_buttons & PAD_START);
     prev_buttons = b;
@@ -704,7 +779,7 @@ static void save_menu_settings(int mouse_changed, int picture_changed)
 
 static void ingame_menu(void)
 {
-    enum { M_RESUME, M_SAVE, M_LOAD, M_DISK, M_MOUSE, M_SCREEN, M_SIZE, M_TV, M_RESET, M_QUIT, M_COUNT };
+    enum { M_RESUME, M_SAVE, M_LOAD, M_KEYS, M_DISK, M_MOUSE, M_SCREEN, M_SIZE, M_TV, M_RESET, M_QUIT, M_COUNT };
     extern char *screenshot_filename;
     int sel = 0;
     pause_sound();
@@ -742,8 +817,9 @@ static void ingame_menu(void)
         char save_line[48], load_line[48];
         snprintf(save_line, sizeof save_line, "Save state   <- slot %d ->", state_slot);
         snprintf(load_line, sizeof load_line, "Load state   <- slot %d ->%s", state_slot, slot_used ? "" : "  empty");
-        const char *items[M_COUNT] = {"Back to the game", save_line, load_line, disk_line, mouse_line, screen_line,
-                                      size_line, tv_line, "Reset the Amiga", "Quit to the game list"};
+        const char *keys_line = kb_open ? "Hide the keyboard" : "Keyboard (or click left stick)";
+        const char *items[M_COUNT] = {"Back to the game", save_line, load_line, keys_line, disk_line, mouse_line,
+                                      screen_line, size_line, tv_line, "Reset the Amiga", "Quit to the game list"};
         osd_draw_menu(cfg.name, items, M_COUNT, sel, "A choose   B back");
         plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch(), tv_lines());
 
@@ -801,6 +877,7 @@ static void ingame_menu(void)
         if (pressed & (PAD_B | PAD_START)) break;
         if (pressed & PAD_A) {
             if (sel == M_RESUME) break;
+            if (sel == M_KEYS) { keyboard_show(!kb_open); break; }
             if (sel == M_SAVE && savestate_filename[0]) {
                 /* saved at the end of the frame (drawing.cpp), then
                  * gui_set_message says how it went */

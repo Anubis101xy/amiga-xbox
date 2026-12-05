@@ -46,10 +46,18 @@ Game controls
   D-pad / left stick   joystick         A  fire      B  second fire
   Right stick          mouse            R trigger  left click   L trigger  right click
   X  Space   Y  Return   Back  Esc   Black  F1   White  F2
-  Start                game menu: save/load state, insert next disk, mouse
-                       speed, picture fit/sharp and its position, picture
-                       height (fit), TV signal (PAL 50 Hz), reset, quit.
-                       Left/right change.
+  Left stick click     on-screen keyboard (also in the game menu)
+  Start                game menu: save/load state, keyboard, insert next disk,
+                       mouse speed, picture fit/sharp and its position,
+                       picture height (fit), TV signal (PAL 50 Hz), reset,
+                       quit. Left/right change.
+
+On-screen keyboard
+  D-pad / left stick move, A presses the key (held for as long as A is).
+  Shift, Ctrl, Alt and Amiga stay down until the next key; Caps Lock stays
+  on until pressed again. Pad switches to the numeric keypad and back.
+  Black moves the keyboard to the top or bottom, B closes it. The mouse
+  keeps working; the pad's joystick doesn't reach the game while it's open.
 
 Save states
   Start, then Save state or Load state. Four slots per game (left/right picks

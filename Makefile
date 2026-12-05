@@ -9,7 +9,7 @@ MENU_SRCS = $(CURDIR)/src/main.c $(CURDIR)/src/gfx.c $(CURDIR)/src/library.c $(C
             $(CURDIR)/src/launch.c
 
 # Glue between the menu, the Xbox and the emulator core
-PORT_SRCS = $(CURDIR)/port/glue.cpp $(CURDIR)/port/compat_cpp.cpp $(CURDIR)/port/osd.c \
+PORT_SRCS = $(CURDIR)/port/glue.cpp $(CURDIR)/port/compat_cpp.cpp $(CURDIR)/port/osd.c $(CURDIR)/port/vkbd.c \
             $(CURDIR)/port/plat_xbox.c $(CURDIR)/port/compat.c $(CURDIR)/port/screen.c
 
 # UAE4All2 emulator core (GPL v2), see core/uae4all2/README.md

@@ -86,7 +86,7 @@ int plat_read_pads(plat_pad pads[4])
             static const struct { const char *n; uint32_t b; } names[] = {
                 {"A", PAD_A}, {"B", PAD_B}, {"X", PAD_X}, {"Y", PAD_Y}, {"START", PAD_START}, {"BACK", PAD_BACK},
                 {"UP", PAD_UP}, {"DOWN", PAD_DOWN}, {"LEFT", PAD_LEFT}, {"RIGHT", PAD_RIGHT},
-                {"WHITE", PAD_WHITE}, {"BLACK", PAD_BLACK}};
+                {"WHITE", PAD_WHITE}, {"BLACK", PAD_BLACK}, {"L3", PAD_LSTICK}, {"R3", PAD_RSTICK}};
             size_t len = strcspn(name, ",");
             for (size_t k = 0; k < sizeof names / sizeof names[0]; k++)
                 if (strlen(names[k].n) == len && !strncmp(name, names[k].n, len)) pads[0].buttons |= names[k].b;
