@@ -1541,7 +1541,9 @@ uae_u8 *restore_disk(int num,uae_u8 *src)
     	drv->dskready = dskready;
     	drv->drive_id_scnt = drive_id_scnt;
     	drv->mfmpos = mfmpos;
-		drv->dskchange = 0;
+		/* Amiga Xbox: an empty drive stays empty (it came back with a
+		 * disk "in" that Workbench showed as DF0:Unreadable) */
+		drv->dskchange = drive_empty (drv) ? 1 : 0;
 	    drv->dskchange_time = 0;
 	   	strncpy(changed_df[num],(char *)src,255);
     	changed_df[num][255] = 0;

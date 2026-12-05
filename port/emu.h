@@ -46,6 +46,9 @@ typedef struct {
     int  trace;           /* 1: log the first emulator traps and hard disk reads */
     int  sound_filter_off;/* 1: no Amiga low-pass/LED filter (output still averaged) */
 
+    /* Save states and screenshots: <state_base>.st1-4, .shot (no extension here) */
+    char state_base[EMU_PATH];
+
     /* A folder on the Xbox shown in the Amiga as a drive ("" = none) */
     char shared_dir[EMU_PATH];
     char shared_name[32];  /* its volume name, e.g. "Sandbox" */

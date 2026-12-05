@@ -20,6 +20,7 @@ extern "C" int main( int argc, char *argv[] );
 #include "vkbd.h"
 #endif
 #include "config.h"
+#include "savestate.h"
 #include "uae.h"
 #include "options.h"
 #include "thread.h"
@@ -187,6 +188,11 @@ void reset_all_systems (void)
 {
     init_eventtab ();
     memory_reset ();
+    /* Amiga Xbox: loading a save state keeps the drives as they are. The
+     * Amiga's memory from the state refers to their units, open files and
+     * locks; started afresh, a folder drive stopped answering after a load. */
+    if (savestate_state == STATE_RESTORE)
+	return;
     // the following is a workaround to prevent failed fdopen commands for hdf files
     filesys_reset ();
     reset_hdConf();

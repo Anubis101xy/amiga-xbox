@@ -139,6 +139,7 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
         return false;
     }
     str_copy(c->kickstart, EMU_PATH, r->path);
+    gamecfg_state_base(g, c->state_base, sizeof c->state_base);
 
     if (runs_as) {
         char ks[16];

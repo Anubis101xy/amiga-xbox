@@ -12,6 +12,14 @@ void screen_render(uint8_t *dst, int dst_pitch, const uint16_t *pixels, int w, i
  * the border around it allows. */
 void screen_set_offset(int up);
 
+/* Something drawn over the picture: `rows` rows of 640 RGB565 pixels, one
+ * per TV line (each shown twice like the picture), starting at TV line
+ * `top` (0-239). SCREEN_CLEAR shows the picture, SCREEN_DIM shows it at
+ * half brightness. NULL: nothing. Stays until changed. */
+#define SCREEN_CLEAR 0xF81F
+#define SCREEN_DIM   0xF81E
+void screen_set_overlay(const uint16_t *rows640, int top, int rows);
+
 #ifdef __cplusplus
 }
 #endif

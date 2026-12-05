@@ -57,7 +57,9 @@
 #include "debug_uae4all.h"
 
 #include <zlib.h>
-#define Z_COMPRESSION_LEVEL Z_BEST_COMPRESSION
+/* Amiga Xbox: the fastest level - chip RAM still packs well, and level 9
+ * took a noticeable pause on the Xbox's CPU */
+#define Z_COMPRESSION_LEVEL Z_BEST_SPEED
 
 #include "savestate.h"
 
@@ -174,10 +176,15 @@ static void save_chunk (FILE *f, uae_u8 *chunk, long len, const char *name)
 static void save_chunk_compressed (FILE *f, uae_u8 *chunk, long len, const char *name)
 {
 
-	void *tmp=malloc(len);
-	long outSize=len;
-	compress2((Bytef *)tmp, (uLongf *)&outSize, (const Bytef *)chunk, (uLong)len, Z_COMPRESSION_LEVEL);
-	save_chunk(f,(uae_u8*)tmp,outSize,name);
+	/* Amiga Xbox: room for the worst case, and the RAM as it is if packing
+	 * fails (restoring takes a chunk that doesn't unpack as it is) */
+	uLongf outSize=(uLong)len + ((uLong)len >> 12) + ((uLong)len >> 14) + 64;   /* zlib's compressBound */
+	void *tmp=malloc(outSize);
+	if (tmp && compress2((Bytef *)tmp, &outSize, (const Bytef *)chunk, (uLong)len, Z_COMPRESSION_LEVEL) == Z_OK
+	    && (long)outSize < len)
+		save_chunk(f,(uae_u8*)tmp,outSize,name);
+	else
+		save_chunk(f,chunk,len,name);
 	free(tmp);
 }
 
@@ -260,6 +267,7 @@ void restore_state (char *filename)
     f = fopen (filename, "rb");
     if (!f)
 	goto error;
+    setvbuf (f, NULL, _IOFBF, 256 * 1024);   /* Amiga Xbox: and big reads */
 
     chunk = restore_chunk (f, name, &len, &filepos);
     if (!chunk || memcmp (name, "ASF ", 4)) {
@@ -276,7 +284,7 @@ void restore_state (char *filename)
 #ifdef DEBUG_SAVESTATE
 	puts(name);fflush(stdout);
 #endif
-	if (!strcmp (name, "END "))
+	if (!strcmp (name, "END ") || feof (f))   /* Amiga Xbox: a cut-short file */
 	    break;
 	{
 		if (i&1)
@@ -409,6 +417,7 @@ void save_state (char *filename, const char *description)
     f = fopen (filename, "wb");
     if (!f)
 	return;
+    setvbuf (f, NULL, _IOFBF, 256 * 1024);   /* Amiga Xbox: megabytes of RAM in big writes */
 
     gui_show_window_bar(0, 10, 0);
 #ifdef DEBUG_SAVESTATE

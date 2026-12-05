@@ -1,4 +1,4 @@
-Amiga Xbox - test build 0.3.4
+Amiga Xbox - test build 0.4
 
 An Amiga emulator for the original Xbox (in progress).
 https://github.com/Anubis101xy/amiga-xbox
@@ -46,9 +46,18 @@ Game controls
   D-pad / left stick   joystick         A  fire      B  second fire
   Right stick          mouse            R trigger  left click   L trigger  right click
   X  Space   Y  Return   Back  Esc   Black  F1   White  F2
-  Start                game menu: insert next disk, mouse speed, picture
-                       fit/sharp and its position, picture height (fit), TV
-                       signal (PAL 50 Hz), reset, quit. Left/right change.
+  Start                game menu: save/load state, insert next disk, mouse
+                       speed, picture fit/sharp and its position, picture
+                       height (fit), TV signal (PAL 50 Hz), reset, quit.
+                       Left/right change.
+
+Save states
+  Start, then Save state or Load state. Four slots per game (left/right picks
+  the slot). They are kept in the 'saves' folder next to default.xbe, with a
+  small picture of each. A state remembers the Amiga's memory, so one saved
+  with other memory settings (Options) won't load. Hard drives and the
+  Sandbox keep working after loading, but files written to them after the
+  save stay as they are - the drives themselves aren't rolled back.
 
 Settings
   amiga-xbox.ini next to default.xbe: games_dir= (up to 8), rom_dir=, refresh=

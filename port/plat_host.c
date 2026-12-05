@@ -5,7 +5,8 @@
  *   AMIGA_DUMP=50,500,1500   frame numbers to save as frame_NNNNN.ppm
  *   AMIGA_FRAMES=2000        stop after this many frames
  *   AMIGA_OUT=/tmp/out       folder for the images
- *   AMIGA_PRESS=600:A,700:START   press a pad button for 5 frames at a frame */
+ *   AMIGA_PRESS=600:A,700:START   press a pad button for 5 frames at a frame
+ *   (A B X Y START BACK UP DOWN LEFT RIGHT WHITE BLACK) */
 #include "plat.h"
 #include "screen.h"
 #include <stdio.h>
@@ -36,9 +37,12 @@ static int listed(const char *env, unsigned long n)
     return 0;
 }
 
+static unsigned long reads_since_frame;   /* pads read with no new frame: time passing */
+
 void plat_present(const uint16_t *pixels, int w, int h, int pitch, int lines)
 {
     frame++;
+    reads_since_frame = 0;
     static uint16_t fb[640 * 480];
     screen_render((uint8_t *)fb, 640 * 2, pixels, w, h, pitch, lines);   /* same as the Xbox */
     for (int i = 0; i < 640 * 480; i++) {
@@ -70,17 +74,22 @@ int plat_read_pads(plat_pad pads[4])
     pads[0].connected = 1;
     pads[0].port = 1;
     const char *s = getenv("AMIGA_PRESS");
+    /* a loop waiting for a button to be let go reads the pads without
+     * showing frames: count every two reads as a frame there */
+    unsigned long now = frame + reads_since_frame++ / 2;
     while (s && *s) {
         unsigned long at = strtoul(s, NULL, 10);
         const char *name = strchr(s, ':');
         if (!name) break;
         name++;
-        if (frame >= at && frame < at + 5) {
-            if (!strncmp(name, "A", 1) && name[1] != 'B') pads[0].buttons |= PAD_A;
-            if (!strncmp(name, "START", 5)) pads[0].buttons |= PAD_START;
-            if (!strncmp(name, "DOWN", 4)) pads[0].buttons |= PAD_DOWN;
-            if (!strncmp(name, "B", 1)) pads[0].buttons |= PAD_B;
-            if (!strncmp(name, "Y", 1)) pads[0].buttons |= PAD_Y;
+        if (now >= at && now < at + 5) {
+            static const struct { const char *n; uint32_t b; } names[] = {
+                {"A", PAD_A}, {"B", PAD_B}, {"X", PAD_X}, {"Y", PAD_Y}, {"START", PAD_START}, {"BACK", PAD_BACK},
+                {"UP", PAD_UP}, {"DOWN", PAD_DOWN}, {"LEFT", PAD_LEFT}, {"RIGHT", PAD_RIGHT},
+                {"WHITE", PAD_WHITE}, {"BLACK", PAD_BLACK}};
+            size_t len = strcspn(name, ",");
+            for (size_t k = 0; k < sizeof names / sizeof names[0]; k++)
+                if (strlen(names[k].n) == len && !strncmp(name, names[k].n, len)) pads[0].buttons |= names[k].b;
         }
         s = strchr(s, ',');
         if (s) s++;

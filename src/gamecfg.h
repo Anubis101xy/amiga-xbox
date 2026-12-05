@@ -26,3 +26,6 @@ void gamecfg_load(const game_t *g, game_cfg_t *c);
 /* Saves them (or removes the file if everything is automatic). */
 void gamecfg_save(const game_t *g, const game_cfg_t *c);
 bool gamecfg_is_auto(const game_cfg_t *c);
+/* Where the game's save states and screenshots go, without an extension:
+ * D:\saves\<name>_<crc> (the folder is made if missing). */
+void gamecfg_state_base(const game_t *g, char *out, size_t n);

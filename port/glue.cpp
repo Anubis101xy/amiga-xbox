@@ -311,10 +311,38 @@ static const uint16_t *view_pixels(void)
 static void switch_tv_signal(int pal);
 static unsigned long frames_shown;
 
+/* ---- short messages over the game ("Saved to slot 1") */
+static char toast_msg[40];
+static int toast_frames;
+static void refresh_overlay(void);
+
+static void toast(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(toast_msg, sizeof toast_msg, fmt, ap);
+    va_end(ap);
+    toast_frames = 120;
+    plat_log("toast: %s", toast_msg);
+    refresh_overlay();
+}
+
+/* Draws what goes over the game again: called when any of it changes. */
+static void refresh_overlay(void)
+{
+    osd_ovl_clear();
+    if (toast_frames > 0) osd_ovl_toast(toast_msg);
+}
+
 static void present(void)
 {
     update_view();
+    if (toast_frames > 0 && --toast_frames == 0) refresh_overlay();
+    int top, rows;
+    const uint16_t *o = osd_ovl_rows(&top, &rows);
+    screen_set_overlay(o, top, rows);
     plat_present(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch, tv_lines());
+    screen_set_overlay(NULL, 0, 0);
     /* PAL 50 Hz chosen in the Settings screen: try it a second in, and ask */
     if (cfg.video_pal == 2 && frames_shown >= 50) {
         osd_capture(view_pixels(), prSDLScreen->w, view_h, prSDLScreen->pitch);
@@ -365,7 +393,53 @@ void flush_block(void)
     init_row_map();
 }
 
-int save_thumb(int code, char *path) { (void)code; (void)path; return 0; }
+/* ---- pictures of the game
+ * Saved beside each save state (<game>.tn1..4) and when quitting
+ * (<game>.shot, for the game list). RGB565, 320 wide (hires is halved), the
+ * lines shown on the TV, after a 16-byte header that also has the memory
+ * the Amiga had, so a state isn't loaded into a different machine:
+ *   "AXT1", u16 width, u16 height, u16 chip KB, u16 slow KB, u16 fast KB, u16 cpu */
+struct pic_header {
+    char magic[4];
+    uint16_t w, h, chip_kb, slow_kb, fast_kb, cpu;
+};
+
+static void machine_header(pic_header *hd)
+{
+    memcpy(hd->magic, "AXT1", 4);
+    hd->chip_kb = (uint16_t)(allocated_chipmem / 1024);
+    hd->slow_kb = (uint16_t)(allocated_bogomem / 1024);
+    hd->fast_kb = (uint16_t)(allocated_fastmem / 1024);
+    hd->cpu = (uint16_t)currprefs.cpu_level;
+}
+
+static int write_picture(const char *path)
+{
+    if (!path || !path[0] || !prSDLScreen || !view_h) return 0;
+    FILE *f = fopen(path, "wb");
+    if (!f) { plat_log("picture: can't write %s", path); return 0; }
+    pic_header hd;
+    machine_header(&hd);
+    hd.w = 320;
+    hd.h = (uint16_t)view_h;
+    fwrite(&hd, sizeof hd, 1, f);
+    static uint16_t line[320];
+    int hires = prSDLScreen->w >= 640;
+    for (int y = 0; y < view_h; y++) {
+        const uint16_t *src = view_pixels() + y * (prSDLScreen->pitch / 2);
+        for (int x = 0; x < 320; x++) {
+            if (!hires) { line[x] = src[x]; continue; }
+            uint16_t a = src[2 * x], b = src[2 * x + 1];
+            line[x] = (uint16_t)((a & b) + (((a ^ b) & 0xF7DE) >> 1));
+        }
+        fwrite(line, 2, 320, f);
+    }
+    fclose(f);
+    return 1;
+}
+
+/* The core calls this just before writing a save state. */
+int save_thumb(int code, char *path) { (void)code; return write_picture(path); }
 
 /* ------------------------------------------------------------ input */
 
@@ -498,21 +572,67 @@ int gui_update(void)
     return 0;
 }
 
-/* Save states go next to the game: Lemmings.adf -> Lemmings.asf */
+/* Save states: D:\saves\<game>.st1 to .st4, a picture of each in .tn1-4
+ * (cfg.state_base comes from the game list). Without one (the PC test
+ * without AMIGA_STATE), next to the first disk. */
+static int state_slot = 1;
+
 void make_savestate_filenames(char *save, char *thumb)
 {
-    const char *base = uae4all_image_file0[0] ? uae4all_image_file0 : cfg.nhard ? cfg.hard[0] : "";
+    char base[EMU_PATH];
+    if (cfg.state_base[0]) {
+        snprintf(base, sizeof base, "%s", cfg.state_base);
+    } else {
+        const char *from = uae4all_image_file0[0] ? uae4all_image_file0 : cfg.nhard ? cfg.hard[0] : "";
+        snprintf(base, sizeof base, "%s", from);
+        char *dot = strrchr(base, '.');
+        if (dot && !strchr(dot, '\\') && !strchr(dot, '/')) *dot = 0;
+    }
     save[0] = 0;
     if (thumb) thumb[0] = 0;
     if (!base[0]) return;
-    strcpy(save, base);
-    char *dot = strrchr(save, '.');
-    if (dot && !strchr(dot, '\\') && !strchr(dot, '/')) *dot = 0;
-    if (thumb) { strcpy(thumb, save); strcat(thumb, ".png"); }
-    strcat(save, ".asf");
+    snprintf(save, 255, "%s.st%d", base, state_slot);
+    if (thumb) snprintf(thumb, 255, "%s.tn%d", base, state_slot);
 }
 
-void gui_set_message(const char *msg, int t) { (void)t; plat_log("message: %s", msg); }
+/* A finished save state ends with an empty "END " chunk. */
+static int state_complete(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    char tail[8] = {0};
+    int ok = fseek(f, -8, SEEK_END) == 0 && fread(tail, 1, 8, f) == 8 && !memcmp(tail, "END \0\0\0\0", 8);
+    fclose(f);
+    return ok;
+}
+
+/* 1: the slot's picture says it was saved with this memory, 0: different
+ * memory, -1: no picture to tell */
+static int state_same_machine(void)
+{
+    extern char *screenshot_filename;
+    FILE *f = fopen(screenshot_filename, "rb");
+    if (!f) return -1;
+    pic_header was, now;
+    int got = fread(&was, sizeof was, 1, f) == 1 && !memcmp(was.magic, "AXT1", 4);
+    fclose(f);
+    if (!got) return -1;
+    machine_header(&now);
+    return was.chip_kb == now.chip_kb && was.slow_kb == now.slow_kb && was.fast_kb == now.fast_kb &&
+           was.cpu == now.cpu;
+}
+
+void gui_set_message(const char *msg, int t)
+{
+    (void)t;
+    plat_log("message: %s", msg);
+    if (!strcmp(msg, "Saved")) {
+        if (state_complete(savestate_filename)) toast("Saved to slot %d", state_slot);
+        else toast("Could not save to slot %d", state_slot);
+    } else if (!strcmp(msg, "Restored")) {
+        toast("Loaded slot %d", state_slot);
+    }
+}
 void gui_show_window_bar(int per, int max, int case_title) { (void)per; (void)max; (void)case_title; }
 
 /* ------------------------------------------------------------ in-game menu */
@@ -584,7 +704,8 @@ static void save_menu_settings(int mouse_changed, int picture_changed)
 
 static void ingame_menu(void)
 {
-    enum { M_RESUME, M_DISK, M_MOUSE, M_SCREEN, M_SIZE, M_TV, M_RESET, M_QUIT, M_COUNT };
+    enum { M_RESUME, M_SAVE, M_LOAD, M_DISK, M_MOUSE, M_SCREEN, M_SIZE, M_TV, M_RESET, M_QUIT, M_COUNT };
+    extern char *screenshot_filename;
     int sel = 0;
     pause_sound();
     if (!view_h) update_view();
@@ -615,8 +736,14 @@ static void ingame_menu(void)
         for (int i = 0; i < 10; i++) bar[i] = i < fill ? '=' : '-';
         bar[10] = 0;
         snprintf(mouse_line, sizeof mouse_line, "Mouse speed <%s> %d%%", bar, cfg.mouse_speed);
-        const char *items[M_COUNT] = {"Back to the game", disk_line, mouse_line, screen_line, size_line,
-                                      tv_line, "Reset the Amiga", "Quit to the game list"};
+        /* save states: one slot number for both lines, left/right to change */
+        make_savestate_filenames(savestate_filename, screenshot_filename);
+        int slot_used = state_complete(savestate_filename);
+        char save_line[48], load_line[48];
+        snprintf(save_line, sizeof save_line, "Save state   <- slot %d ->", state_slot);
+        snprintf(load_line, sizeof load_line, "Load state   <- slot %d ->%s", state_slot, slot_used ? "" : "  empty");
+        const char *items[M_COUNT] = {"Back to the game", save_line, load_line, disk_line, mouse_line, screen_line,
+                                      size_line, tv_line, "Reset the Amiga", "Quit to the game list"};
         osd_draw_menu(cfg.name, items, M_COUNT, sel, "A choose   B back");
         plat_present(osd_pixels(), osd_width(), osd_height(), osd_pitch(), tv_lines());
 
@@ -632,6 +759,8 @@ static void ingame_menu(void)
         uint64_t now = plat_time_us();
         const uint32_t rep = PAD_UP | PAD_DOWN |
                              (sel == M_MOUSE || sel == M_SCREEN || sel == M_SIZE ? PAD_LEFT | PAD_RIGHT : 0);
+        if ((sel == M_SAVE || sel == M_LOAD) && (pressed & (PAD_LEFT | PAD_RIGHT)))
+            state_slot = (pressed & PAD_RIGHT) ? state_slot % 4 + 1 : (state_slot + 2) % 4 + 1;
         if (b & rep) {                               /* key repeat while held */
             if (!(prev & rep)) held_since = (uint32_t)(now / 1000);
             else if ((uint32_t)(now / 1000) - held_since > 350) { pressed |= b & rep; held_since += 90; }
@@ -672,6 +801,23 @@ static void ingame_menu(void)
         if (pressed & (PAD_B | PAD_START)) break;
         if (pressed & PAD_A) {
             if (sel == M_RESUME) break;
+            if (sel == M_SAVE && savestate_filename[0]) {
+                /* saved at the end of the frame (drawing.cpp), then
+                 * gui_set_message says how it went */
+                plat_log("save state: %s", savestate_filename);
+                savestate_state = STATE_DOSAVE;
+                break;
+            }
+            if (sel == M_LOAD) {
+                if (!slot_used) continue;
+                if (!state_same_machine()) {
+                    toast("Slot %d is from other memory settings", state_slot);
+                    break;
+                }
+                plat_log("load state: %s", savestate_filename);
+                savestate_state = STATE_DORESTORE;   /* the core resets and loads it */
+                break;
+            }
             if (sel == M_DISK && cfg.ndisks > 1) { insert_disk(cur_disk + 1); break; }
             if (sel == M_SCREEN) {
                 screen_sharp = !screen_sharp;
@@ -689,6 +835,11 @@ static void ingame_menu(void)
             if (sel == M_RESET) { uae_reset(); break; }
             if (sel == M_QUIT) {
                 save_menu_settings(mouse_changed, picture_changed);
+                if (cfg.state_base[0]) {             /* a picture for the game list */
+                    char shot[EMU_PATH + 8];
+                    snprintf(shot, sizeof shot, "%s.shot", cfg.state_base);
+                    write_picture(shot);
+                }
                 plat_log("quit");
                 plat_video_stop();
                 plat_back_to_menu();

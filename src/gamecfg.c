@@ -9,9 +9,11 @@
 #ifdef NXDK
 #include <windows.h>
 #define CONFIG_DIR "D:\\configs"
+#define SAVES_DIR "D:\\saves"
 #else
 #include <sys/stat.h>
 #define CONFIG_DIR "configs"
+#define SAVES_DIR "saves"
 #endif
 
 void gamecfg_defaults(game_cfg_t *c)
@@ -28,7 +30,9 @@ bool gamecfg_is_auto(const game_cfg_t *c)
     return !memcmp(&d, c, sizeof d);
 }
 
-static void cfg_path(const game_t *g, char *out, size_t n)
+/* "<start of the name>_<crc of the path>": short enough for the Xbox's
+ * 42-character file names with an extension added */
+static void file_stem(const game_t *g, char *out, size_t n)
 {
     char base[32];
     size_t k = 0;
@@ -36,7 +40,29 @@ static void cfg_path(const game_t *g, char *out, size_t n)
         base[k++] = isalnum((unsigned char)*s) ? *s : '_';
     base[k] = 0;
     uint32_t crc = crc32_update(0, g->path, strlen(g->path));
-    snprintf(out, n, "%s\\%s_%08X.cfg", CONFIG_DIR, base, (unsigned)crc);
+    snprintf(out, n, "%s_%08X", base, (unsigned)crc);
+}
+
+static void cfg_path(const game_t *g, char *out, size_t n)
+{
+    char stem[48];
+    file_stem(g, stem, sizeof stem);
+    snprintf(out, n, "%s\\%s.cfg", CONFIG_DIR, stem);
+}
+
+void gamecfg_state_base(const game_t *g, char *out, size_t n)
+{
+    char stem[48];
+    file_stem(g, stem, sizeof stem);
+    static int made;                 /* the folder, once a run */
+    if (!made++) {
+#ifdef NXDK
+        CreateDirectoryA(SAVES_DIR, NULL);
+#else
+        mkdir(SAVES_DIR, 0755);
+#endif
+    }
+    snprintf(out, n, "%s\\%s", SAVES_DIR, stem);
 }
 
 void gamecfg_load(const game_t *g, game_cfg_t *c)
