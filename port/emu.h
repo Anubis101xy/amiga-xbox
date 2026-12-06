@@ -54,6 +54,8 @@ typedef struct {
     /* A WHDLoad game unpacked from its .lha, shown in the Amiga as the
      * drive Game: ("" = none) */
     char game_dir[EMU_PATH];
+    /* Every unpacked WHDLoad game, shown as the drive WHDGames: ("" = none) */
+    char whd_games_dir[EMU_PATH];
 
     /* A folder on the Xbox shown in the Amiga as a drive ("" = none) */
     char shared_dir[EMU_PATH];

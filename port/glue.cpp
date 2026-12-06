@@ -107,6 +107,13 @@ void reset_hdConf(void)
         plat_log("folder: %s as Game:%s%s", dir, err ? " - " : "", err ? err : "");
         if (!err) mounted_units++;
     }
+    if (cfg.whd_games_dir[0] && mounted_units < 4) {
+        static char dir[EMU_PATH];
+        strcpy(dir, cfg.whd_games_dir);
+        char *err = add_filesys_unit(currprefs.mountinfo, (char *)"WHDGames", dir, 0, 0, 0, 0, 0);
+        plat_log("folder: %s as WHDGames:%s%s", dir, err ? " - " : "", err ? err : "");
+        if (!err) mounted_units++;
+    }
     if (cfg.shared_dir[0] && mounted_units < 4) {
         static char dir[EMU_PATH], name[32];
         strcpy(dir, cfg.shared_dir);

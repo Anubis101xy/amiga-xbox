@@ -21,7 +21,7 @@
 #include "whd.h"
 
 #define APP_NAME    "Amiga Xbox"
-#define APP_VERSION "0.7 test"
+#define APP_VERSION "0.8 test"
 
 #define SETTINGS_PATH "D:\\amiga-xbox.ini"
 #define LOG_PATH      "D:\\amiga-xbox.log"
@@ -515,7 +515,7 @@ enum {
     S_MOUSE_SPEED = 1, S_DEADZONE, S_PICTURE, S_LINES, S_SHIFT, S_TV, S_KICK500, S_KICK1200, S_FLOPPY,
     S_SOUND, S_FILTER, S_SANDBOX, S_RESCAN,
     G_MODEL = 40, G_KICK, G_CPU, G_CHIP, G_SLOW, G_FAST, G_SCREEN, G_NTSC, G_DRIVES, G_JOY,
-    G_DH0, G_DH1, G_DH2, G_DH3, G_SANDBOX, G_AUTO, G_START,
+    G_DH0, G_DH1, G_DH2, G_DH3, G_SANDBOX, G_WHDINSTALL, G_AUTO, G_START,
 };
 
 static const char *opt_name(const opt_t *o, int i, char *buf, size_t n)
@@ -745,6 +745,8 @@ static void game_options_changed(opt_t *o)
 }
 
 /* Returns true if the game should start now. */
+static bool options_install;             /* the options asked to install WHDLoad */
+
 static bool game_options_screen(const game_t *g)
 {
     build_lists();
@@ -776,10 +778,17 @@ static bool game_options_screen(const game_t *g)
         CHOICE(G_DH2, "Hard drive DH2:", nhdf + 1, NULL),
         CHOICE(G_DH3, "Hard drive DH3:", nhdf + 1, NULL),
         CHOICE(G_SANDBOX, "Sandbox folder", 3, "The Xbox folder shown in the Amiga as Sandbox: (see Settings)."),
+        ACTION(G_WHDINSTALL, "Install WHDLoad on this disk",
+               "Copies WHDLoad from _whdload.hdf, for WHDGames: on Workbench."),
         ACTION(G_AUTO, "Set everything back to automatic", NULL),
         ACTION(G_START, "Start the game", NULL),
     };
     int n = sizeof o / sizeof o[0];
+    /* installing WHDLoad: for hard disks (Workbench), with the boot disk there */
+    char boot[MAX_PATH];
+    if (g->type != GAME_HARDDISK || !whd_boot_disk(boot, sizeof boot))
+        for (int i = 0; i < n; i++)
+            if (o[i].id == G_WHDINSTALL) { memmove(&o[i], &o[i + 1], (n - i - 1) * sizeof o[0]); n--; break; }
     for (int i = 0; i < n; i++) {
         switch (o[i].id) {
         case G_MODEL:  o[i].value = gc.model + 1; break;
@@ -847,6 +856,7 @@ static bool game_options_screen(const game_t *g)
     sel_cfg_for = -1;
     opt_game = NULL;
     opt_model = -1;
+    options_install = r == G_WHDINSTALL;
     return r == G_START;
 }
 
@@ -866,12 +876,35 @@ static void unpack_progress(int pct, void *data)
     flip();
 }
 
-static bool unpack_whdload(const game_t *g, const char *dir, char *problem, size_t n)
+static bool unpack_whdload(const game_t *g, char *problem, size_t n)
 {
     unpack_progress(0, "(only the first time)");
-    bool ok = whd_prepare(g, dir, problem, n, unpack_progress, "(only the first time)");
+    bool ok = whd_prepare(g, problem, n, unpack_progress, "(only the first time)");
     show_request = false;
     return ok;
+}
+
+/* Before Workbench: every .lha game unpacked for WHDGames: (the window only
+ * shows if it takes a moment, i.e. there are new ones) */
+static uint32_t all_since;
+
+static void unpack_all_progress(int pct, void *name)
+{
+    uint32_t now = SDL_GetTicks();
+    if (now - all_since < 300) return;
+    char line[48];
+    snprintf(line, sizeof line, "%d%%  (new games only)", pct);
+    request("Unpacking WHDLoad games for WHDGames:", line, (const char *)name);
+    draw_all();
+    flip();
+}
+
+static void unpack_all_whdload(void)
+{
+    all_since = SDL_GetTicks();
+    int ready = whd_prepare_all(unpack_all_progress, NULL);
+    log_printf("whdload: %d games ready on WHDGames:", ready);
+    show_request = false;
 }
 
 static void move_sel(int delta)
@@ -1015,6 +1048,18 @@ int main(void)
             bool start = a && !was_a && cur_game() >= 0;
             if (x && !was_x && cur_game() >= 0) {
                 start = game_options_screen(&games[cur_game()]);
+                if (options_install) {
+                    emu_config c;
+                    char problem[64];
+                    if (launch_whdload_install(&games[cur_game()], &c, problem, sizeof problem)) {
+                        log_printf("whdload: installing on %s", games[cur_game()].path);
+                        emu_run(&c);
+                        log_close();
+                        XLaunchXBE("D:\\default.xbe");
+                    } else {
+                        request("WHDLoad can't be installed:", problem, NULL);
+                    }
+                }
                 dirty = true;
             }
             if (y && !was_y) {
@@ -1026,7 +1071,8 @@ int main(void)
                 char runs[48], problem[48];
                 const game_t *g = &games[cur_game()];
                 bool ready = launch_plan(g, selected_cfg(), &c, runs, sizeof runs, problem, sizeof problem);
-                if (ready && g->type == GAME_WHDLOAD) ready = unpack_whdload(g, c.game_dir, problem, sizeof problem);
+                if (ready && g->type == GAME_WHDLOAD) ready = unpack_whdload(g, problem, sizeof problem);
+                if (ready && g->type == GAME_HARDDISK && c.whd_games_dir[0]) unpack_all_whdload();
                 if (ready) {
                     log_printf("start: %s (%s)", g->path, runs);
                     lists_played(cur_game());

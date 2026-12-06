@@ -1,11 +1,19 @@
 /* WHDLoad games straight from .lha archives.
  *
- * An archive is unpacked once into D:\whdload\<game>\ (kept, so the game's
- * saved positions and high scores stay) and that folder is shown in the
- * Amiga as the drive Game:. The Amiga boots the user's own WHDLoad boot
- * disk, _whdload.hdf from WinUAEX: its startup-sequence goes into the
- * first folder on Game: and runs the " C:WHDLoad " line of Game:menu.script,
- * which is written here.
+ * Archives are unpacked once (kept, so saved positions and high scores
+ * stay) into one folder, D:\whdload\Games, the way WHDLoad games sit in a
+ * Games drawer on a real Amiga: the Amiga sees it as the drive WHDGames:,
+ * also on Workbench, where the games' own icons start them.
+ *
+ * Started from the game list, the Amiga boots the user's own WHDLoad boot
+ * disk, _whdload.hdf from WinUAEX. Its startup-sequence runs Game:menu.script,
+ * where Game: is the game's small folder D:\whdload\Start\<game>: the script
+ * goes into the game's drawer on WHDGames: and starts WHDLoad. (With more
+ * than one " C:WHDLoad " in it, the boot disk runs the whole script rather
+ * than just that line.)
+ *
+ * The same boot disk with an install script as Game: copies WHDLoad and its
+ * Kickstart files onto a Workbench hard disk (DH1:).
  *
  * Amiga names the Xbox's FATX can't store (too long, or characters it
  * doesn't allow) get a short name on the Xbox and an entry in that folder's
@@ -29,6 +37,9 @@
 #define WHD_DIR "whdload"
 #define SEP "/"
 #endif
+#define GAMES_DIR WHD_DIR SEP "Games"
+#define START_DIR WHD_DIR SEP "Start"
+#define INSTALL_DIR WHD_DIR SEP "Install"
 
 #define MARKER "_amigaxbox.txt"
 #define FSDB_FILE "_UAEFSDB.___"
@@ -74,8 +85,10 @@ void whd_game_dir(const game_t *g, char *out, size_t n)
 {
     char stem[48];
     gamecfg_stem(g, stem, sizeof stem);
-    snprintf(out, n, "%s" SEP "%s", WHD_DIR, stem);
+    snprintf(out, n, "%s" SEP "%s", START_DIR, stem);
 }
+
+const char *whd_games_dir(void) { return GAMES_DIR; }
 
 /* ---- names on the Xbox */
 
@@ -109,22 +122,25 @@ static bool xbox_name(const char *aname, char *out, size_t n)
     return true;
 }
 
-/* Folders whose _UAEFSDB.___ was started this time (later entries are added) */
-static char fsdb_dirs[64][MAX_PATH];
-static int nfsdb_dirs;
-
+/* Adds "Amiga name -> Xbox name" to a folder's _UAEFSDB.___ unless it's
+ * there already (folders are shared by every game unpacked into them). */
 static void fsdb_add(const char *host_dir, const char *aname, const char *nname)
 {
-    bool started = false;
-    for (int i = 0; i < nfsdb_dirs && !started; i++) started = !strcmp(fsdb_dirs[i], host_dir);
     char path[MAX_PATH];
     snprintf(path, sizeof path, "%s" SEP FSDB_FILE, host_dir);
-    FILE *f = fopen(path, started ? "ab" : "wb");
-    if (!f) { log_printf("whdload: can't write %s", path); return; }
-    if (!started && nfsdb_dirs < 64) str_copy(fsdb_dirs[nfsdb_dirs++], MAX_PATH, host_dir);
     /* 1 valid, 4 protection bits (big endian, 0 = all allowed), 257 Amiga
      * name, 257 Xbox name, 81 comment */
     unsigned char rec[1 + 4 + 257 + 257 + 81];
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        bool have = false;
+        while (!have && fread(rec, 1, sizeof rec, f) == sizeof rec)
+            have = rec[0] && !strncmp((char *)rec + 5, aname, 256);
+        fclose(f);
+        if (have) return;
+    }
+    f = fopen(path, "ab");
+    if (!f) { log_printf("whdload: can't write %s", path); return; }
     memset(rec, 0, sizeof rec);
     rec[0] = 1;
     strncpy((char *)rec + 5, aname, 256);
@@ -185,7 +201,6 @@ static bool unpack(const char *archive, const char *root, char *slave, size_t sl
         snprintf(problem, prob_n, "Not an LhA archive");
         return false;
     }
-    nfsdb_dirs = 0;
     slave[0] = 0;
     int slave_depth = 99, files = 0;
     bool ok = true;
@@ -243,10 +258,10 @@ static bool unpack(const char *archive, const char *root, char *slave, size_t sl
     return ok;
 }
 
-bool whd_prepare(const game_t *g, const char *root, char *problem, size_t prob_n, whd_progress progress,
-                 void *pdata)
+bool whd_prepare(const game_t *g, char *problem, size_t prob_n, whd_progress progress, void *pdata)
 {
-    char marker[MAX_PATH], line[MAX_PATH + 32], slave[MAX_PATH];
+    char root[MAX_PATH], marker[MAX_PATH], line[MAX_PATH + 32], slave[MAX_PATH];
+    whd_game_dir(g, root, sizeof root);
     snprintf(marker, sizeof marker, "%s" SEP MARKER, root);
     /* unpacked before from the same archive: "<size> <slave>" */
     char want[32];
@@ -261,14 +276,22 @@ bool whd_prepare(const game_t *g, const char *root, char *problem, size_t prob_n
         }
     }
     make_dir(WHD_DIR);
+    make_dir(GAMES_DIR);
+    make_dir(START_DIR);
     make_dir(root);
-    if (!unpack(g->path, root, slave, sizeof slave, problem, prob_n, progress, pdata)) return false;
+    if (!unpack(g->path, GAMES_DIR, slave, sizeof slave, problem, prob_n, progress, pdata)) return false;
 
-    /* what the boot disk's startup-sequence runs */
+    /* what the boot disk's startup-sequence runs: into the game's drawer
+     * on WHDGames:, then WHDLoad */
+    char drawer[MAX_PATH];
+    str_copy(drawer, sizeof drawer, slave);
+    char *slash = strrchr(drawer, '/');
+    const char *slave_name = slash ? slash + 1 : slave;
+    if (slash) *slash = 0; else drawer[0] = 0;
     snprintf(line, sizeof line, "%s" SEP "menu.script", root);
     f = fopen(line, "wb");
     if (!f) { snprintf(problem, prob_n, "Can't write menu.script"); return false; }
-    fprintf(f, ".\n C:WHDLoad \"Game:%s\" PRELOAD\n", slave);
+    fprintf(f, ".\nCD \"WHDGames:%s\" ; C:WHDLoad \n C:WHDLoad \"%s\" PRELOAD\n", drawer, slave_name);
     fclose(f);
     snprintf(line, sizeof line, "%s" SEP "file_id.diz", root);
     f = fopen(line, "wb");
@@ -276,4 +299,69 @@ bool whd_prepare(const game_t *g, const char *root, char *problem, size_t prob_n
     f = fopen(marker, "wb");
     if (f) { fprintf(f, "%s%s\n", want, slave); fclose(f); }
     return true;
+}
+
+int whd_prepare_all(whd_progress progress, void *pdata)
+{
+    int total = 0, done = 0, failed = 0;
+    for (int i = 0; i < ngames; i++) total += games[i].type == GAME_WHDLOAD;
+    for (int i = 0; i < ngames; i++) {
+        if (games[i].type != GAME_WHDLOAD) continue;
+        char problem[96];
+        if (progress) progress(done * 100 / (total ? total : 1), (void *)games[i].name);
+        if (!whd_prepare(&games[i], problem, sizeof problem, NULL, NULL)) {
+            log_printf("whdload: %s: %s", games[i].path, problem);
+            failed++;
+        }
+        done++;
+    }
+    return total - failed;
+}
+
+bool whd_prepare_install(char *dir, size_t n, char *problem, size_t prob_n)
+{
+    make_dir(WHD_DIR);
+    make_dir(INSTALL_DIR);
+    str_copy(dir, n, INSTALL_DIR);
+    char path[MAX_PATH];
+    snprintf(path, sizeof path, "%s" SEP "file_id.diz", INSTALL_DIR);
+    FILE *f = fopen(path, "wb");
+    if (f) { fprintf(f, "Installing WHDLoad on the hard disk DH1:\n"); fclose(f); }
+    snprintf(path, sizeof path, "%s" SEP "menu.script", INSTALL_DIR);
+    f = fopen(path, "wb");
+    if (!f) { snprintf(problem, prob_n, "Can't write the install script"); return false; }
+    /* run by _whdload.hdf (SYS:) with the Workbench disk as DH1: */
+    fputs(".\n"
+          "FailAt 21\n"
+          "IF NOT EXISTS DH1:C\n"
+          "  ECHO \"DH1: doesn't look like a Workbench disk - nothing copied.\"\n"
+          "  SKIP Done\n"
+          "ENDIF\n"
+          "ECHO \"Copying WHDLoad to DH1:C ...\"\n"
+          "Copy SYS:C/WHDLoad DH1:C/ CLONE QUIET\n"
+          "IF NOT EXISTS DH1:Devs/Kickstarts\n"
+          "  MakeDir DH1:Devs/Kickstarts\n"
+          "ENDIF\n"
+          "ECHO \"Copying the Kickstart files to DH1:Devs/Kickstarts ...\"\n"
+          "Copy SYS:Devs/Kickstarts/#? DH1:Devs/Kickstarts/ CLONE QUIET\n"
+          "IF EXISTS DH1:C/WHDLoad\n"
+          "  ECHO \"installed\" >Game:installed.txt\n"
+          "  ECHO \"*NWHDLoad is installed.\"\n"
+          "  Request title=\"WHDLoad\" text=\"WHDLoad is installed on your Workbench.*N*NPress Start and quit, then start*Nthe Workbench: the WHDLoad games*Nare on the drive WHDGames:\" gads=\"OK\"\n"
+          "ELSE\n"
+          "  ECHO \"*NSomething went wrong: WHDLoad isn't on DH1:C.\"\n"
+          "  Request title=\"WHDLoad\" text=\"Something went wrong:*NWHDLoad isn't on DH1:C.\" gads=\"OK\"\n"
+          "ENDIF\n"
+          "LAB Done\n", f);
+    fclose(f);
+    snprintf(path, sizeof path, "%s" SEP "installed.txt", INSTALL_DIR);
+    remove(path);
+    return true;
+}
+
+bool whd_installed_ok(void)
+{
+    char path[MAX_PATH];
+    snprintf(path, sizeof path, "%s" SEP "installed.txt", INSTALL_DIR);
+    return exists(path);
 }

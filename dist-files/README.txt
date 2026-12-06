@@ -1,4 +1,4 @@
-Amiga Xbox - test build 0.7
+Amiga Xbox - test build 0.8
 
 An Amiga emulator for the original Xbox (in progress).
 https://github.com/Anubis101xy/amiga-xbox
@@ -26,12 +26,21 @@ WHDLoad games (.lha)
   Put the .lha files in your games folder as they are, and copy
   _whdload.hdf from WinUAEX (its own folder) next to default.xbe - it has
   WHDLoad and the Kickstart files WHDLoad uses. The first start unpacks the
-  game into the 'whdload' folder next to default.xbe (kept, so saves and
-  high scores stay); after that it starts straight away. The game is the
-  drive Game: and _whdload.hdf starts it like WinUAEX did (hold A while it
-  boots for the docs menu, the right trigger - left mouse button - for
-  WHDLoad's options). It wants a 3.1 A1200 Kickstart (kick40068) in roms:
-  on 3.2 it asks for workbench.library.
+  game into whdload\Games next to default.xbe (kept, so saves and high
+  scores stay); after that it starts straight away. _whdload.hdf starts it
+  like WinUAEX did (hold A while it boots for the docs menu, the right
+  trigger - left mouse button - for WHDLoad's options). It wants a 3.1
+  A1200 Kickstart (kick40068) in roms: on 3.2 it asks for workbench.library.
+
+WHDLoad from Workbench
+  Once: select your Workbench .hdf, press X and choose "Install WHDLoad on
+  this disk". It boots _whdload.hdf and copies WHDLoad and its Kickstart
+  files onto the Workbench disk (C: and Devs:Kickstarts), then says so -
+  press Start and quit. After that, every hard disk game you start also
+  gets the drive WHDGames: with all your .lha games unpacked into it (new
+  ones are unpacked before the Amiga starts). Open WHDGames: on the
+  Workbench and double-click a game's icon to play it; quit with the
+  game's quit key (usually F10) to get back to the Workbench.
 
 Hard drives
   Every .hdf in your game folders can be put in a game's drives with X:

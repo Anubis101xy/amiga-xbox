@@ -100,11 +100,15 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
         c->cpu_speed = 1;
         c->hires = 1;
         str_copy(c->hard[c->nhard++], EMU_PATH, g->path);
+        /* the WHDLoad games, for Workbench (unpacked before it starts) */
+        for (int i = 0; i < ngames; i++)
+            if (games[i].type == GAME_WHDLOAD) { str_copy(c->whd_games_dir, EMU_PATH, whd_games_dir()); break; }
     } else if (g->type == GAME_WHDLOAD) {      /* A1200 with fast RAM to preload into */
         c->fast_mb = 8;
         c->cpu_speed = 1;
         str_copy(c->hard[c->nhard++], EMU_PATH, boot);
         whd_game_dir(g, c->game_dir, sizeof c->game_dir);
+        str_copy(c->whd_games_dir, EMU_PATH, whd_games_dir());
     } else {
         c->ndisks = g->ndisks > EMU_MAX_DISKS ? EMU_MAX_DISKS : g->ndisks;
         for (int k = 0; k < c->ndisks; k++) str_copy(c->disks[k], EMU_PATH, library_disk_path(g, k));
@@ -165,5 +169,28 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
         snprintf(runs_as, runs_n, "%s, Kickstart %s%s%s", model == 0 ? "A500" : "A1200", ks,
                  g->type == GAME_WHDLOAD ? ", WHDLoad" : "", gamecfg_is_auto(gc) ? "" : " *");
     }
+    return true;
+}
+
+bool launch_whdload_install(const game_t *g, emu_config *c, char *problem, size_t prob_n)
+{
+    char boot[MAX_PATH], dir[MAX_PATH];
+    if (!whd_boot_disk(boot, sizeof boot)) {
+        snprintf(problem, prob_n, "Needs WinUAEX's _whdload.hdf");
+        return false;
+    }
+    if (!launch_plan(g, NULL, c, NULL, 0, problem, prob_n)) return false;
+    if (!whd_prepare_install(dir, sizeof dir, problem, prob_n)) return false;
+    /* the WHDLoad boot disk starts, with the Workbench disk as DH1: */
+    c->nhard = 0;
+    str_copy(c->hard[c->nhard++], EMU_PATH, boot);
+    str_copy(c->hard[c->nhard++], EMU_PATH, g->path);
+    str_copy(c->game_dir, EMU_PATH, dir);
+    c->whd_games_dir[0] = c->shared_dir[0] = c->state_base[0] = 0;
+    c->hires = 0;
+    const rom_t *r = find_rom(40, "A1200");
+    if (!r) r = find_rom(39, "A1200");
+    if (r) str_copy(c->kickstart, EMU_PATH, r->path);
+    snprintf(c->name, sizeof c->name, "Installing WHDLoad");
     return true;
 }
