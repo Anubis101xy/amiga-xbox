@@ -1,4 +1,4 @@
-Amiga Xbox - test build 0.8
+Amiga Xbox - test build 0.9
 
 An Amiga emulator for the original Xbox (in progress).
 https://github.com/Anubis101xy/amiga-xbox
@@ -10,17 +10,20 @@ Install
        roms        your Kickstart .rom files (any names - they are recognised
                    by their contents). For Workbench 3.2 hard disks add the
                    3.2 A1200 ROM from your AmigaOS 3.2 CD (ROM\kicka1200.rom).
-       games or amigadisks   .adf and .hdf files
+       games or amigadisks   .adf .lha .zip games
+       hdf         hard disk images (.hdf) - made the first time
   3. Start default.xbe from your dashboard.
 
 Which Amiga a game runs on
   .adf floppy         A500: 68000, 512K chip + 512K, Kickstart 1.3
   .adf with AGA in the name   A1200: 68020, AGA, 2 MB chip
   .hdf hard disk      enhanced A1200: 68020 at double speed, AGA, 2 MB chip
-                      + 8 MB fast RAM, newest A1200 Kickstart (3.2 first)
+                      + 8 MB fast RAM, newest A1200 Kickstart (3.2 first) -
+                      see Hard drives
   Numbered disks (Game_1, Game_2 / Disk01, Disk02) show as one game.
   .lha WHDLoad game   A1200 with 8 MB fast RAM, Kickstart 3.1 (see WHDLoad)
-  All of this can be changed per game with X (Options).
+  All of this can be changed per game with X (Options), and for the hard
+  drive Amiga with X in the Hard drives list.
 
 WHDLoad games (.lha)
   Put the .lha files in your games folder as they are, and copy
@@ -32,20 +35,27 @@ WHDLoad games (.lha)
   trigger - left mouse button - for WHDLoad's options). It wants a 3.1
   A1200 Kickstart (kick40068) in roms: on 3.2 it asks for workbench.library.
 
-WHDLoad from Workbench
-  Once: select your Workbench .hdf, press X and choose "Install WHDLoad on
-  this disk". It boots _whdload.hdf and copies WHDLoad and its Kickstart
-  files onto the Workbench disk (C: and Devs:Kickstarts), then says so -
-  press Start and quit. After that, every hard disk game you start also
-  gets the drive WHDGames: with all your .lha games unpacked into it (new
-  ones are unpacked before the Amiga starts). Open WHDGames: on the
-  Workbench and double-click a game's icon to play it; quit with the
-  game's quit key (usually F10) to get back to the Workbench.
-
 Hard drives
-  Every .hdf in your game folders can be put in a game's drives with X:
-  e.g. on Workbench32 set DH1: to your WHDLoad games .hdf and both drives
-  show on the Workbench. Up to four drives, DH0: boots.
+  Hard disk images (.hdf) have their own list, apart from the games: press
+  Black until it says Hard drives. They come from the hdf folder next to
+  default.xbe (hdf_dir= in the ini, up to 8 lines), and any .hdf still in
+  a games folder shows here too.
+    A   starts the hard drive Amiga from the selected image (it becomes
+        DH0:, the boot drive) with the other drives you set up.
+    X   Hard drive Amiga: DH0: to DH3: (e.g. Workbench32 + your games .hdf
+        as DH1:), WHDGames: on/off, Sandbox, Kickstart, RAM, CPU, screen.
+        One setup for all of them, remembered (configs folder). The first
+        time it takes on the options your Workbench had in 0.8.
+
+WHDLoad from Workbench
+  Once: in Hard drives, select your Workbench .hdf, press X and choose
+  "Install WHDLoad on DH0:". It boots _whdload.hdf and copies WHDLoad and
+  its Kickstart files onto the Workbench disk (C: and Devs:Kickstarts),
+  then says so - press Start and quit. After that the hard drive Amiga
+  also gets the drive WHDGames: with all your .lha games unpacked into it
+  (new ones are unpacked before the Amiga starts; X turns it off). Open
+  WHDGames: on the Workbench and double-click a game's icon to play it;
+  quit with the game's quit key (usually F10) to get back to Workbench.
 
 Sandbox
   The folder 'sandbox' in your ADF folder (made the first time) shows on the
@@ -58,10 +68,12 @@ Menu controls
   Up / down            move        L / R triggers   page up / down
   Left / right         previous / next letter (Recently played: page)
   A                    start       X                this game's options
+                                                (Hard drives: the drive setup)
   Y                    settings (mouse, picture, TV, Kickstarts, floppy
                        speed, sound, look for games again)
   White                make the selected game a favourite (or not)
-  Black                list: all games / favourites / recently played
+  Black                list: games / favourites / recently played /
+                       hard drives
   Back + Start (hold)  back to the dashboard
   In Options and Settings: left/right change a value, B saves and closes.
 

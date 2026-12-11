@@ -20,7 +20,7 @@ void gamecfg_defaults(game_cfg_t *c)
 {
     memset(c, 0, sizeof *c);
     c->model = c->cpu_speed = c->chip_kb = c->slow_kb = c->fast_mb = GC_AUTO;
-    c->hires = c->ntsc = c->drives = c->sandbox = GC_AUTO;
+    c->hires = c->ntsc = c->drives = c->sandbox = c->whdgames = GC_AUTO;
 }
 
 bool gamecfg_is_auto(const game_cfg_t *c)
@@ -91,6 +91,7 @@ void gamecfg_load(const game_t *g, game_cfg_t *c)
         else if (!str_icmp(key, "drives")) c->drives = n;
         else if (!str_icmp(key, "joy_port")) c->joy_port = n;
         else if (!str_icmp(key, "sandbox")) c->sandbox = n;
+        else if (!str_icmp(key, "whdgames")) c->whdgames = n;
         else if (!str_icmp_n(key, "dh", 2) && key[2] >= '0' && key[2] <= '3' && !key[3])
             str_copy(c->hd[key[2] - '0'], MAX_PATH, val);
     }
@@ -116,8 +117,8 @@ void gamecfg_save(const game_t *g, const game_cfg_t *c)
     fprintf(f, "; Amiga Xbox options for %s\r\n; %s\r\n", g->name, g->path);
     fprintf(f, "model=%d\r\nkickstart=%s\r\ncpu_speed=%d\r\nchip_kb=%d\r\nslow_kb=%d\r\nfast_mb=%d\r\n",
             c->model, c->kick, c->cpu_speed, c->chip_kb, c->slow_kb, c->fast_mb);
-    fprintf(f, "hires=%d\r\nntsc=%d\r\ndrives=%d\r\njoy_port=%d\r\nsandbox=%d\r\n", c->hires, c->ntsc, c->drives,
-            c->joy_port, c->sandbox);
+    fprintf(f, "hires=%d\r\nntsc=%d\r\ndrives=%d\r\njoy_port=%d\r\nsandbox=%d\r\nwhdgames=%d\r\n", c->hires, c->ntsc,
+            c->drives, c->joy_port, c->sandbox, c->whdgames);
     for (int i = 0; i < 4; i++)
         if (c->hd[i][0]) fprintf(f, "dh%d=%s\r\n", i, c->hd[i]);
     fclose(f);

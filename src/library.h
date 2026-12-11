@@ -36,6 +36,8 @@ typedef struct {
 typedef struct {
     int  ngame_dirs;
     char game_dirs[MAX_GAME_DIRS][MAX_PATH];
+    int  nhdf_dirs;             /* hdf_dir= folders with hard disk images */
+    char hdf_dirs[MAX_GAME_DIRS][MAX_PATH];
     char rom_dir[MAX_PATH];
     int  refresh;               /* 0 = automatic, 50 or 60 */
     int  picture_sharp;         /* picture=sharp */

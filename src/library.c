@@ -21,6 +21,9 @@ static const char default_settings[] =
     "; games_dir = a folder to look for games in (up to 8 lines).\r\n"
     ";   Sub-folders are searched too, three levels deep.\r\n"
     ";   D: is the folder this program is in. E: and F: work as usual.\r\n"
+    "; hdf_dir   = a folder with hard disk images (.hdf), up to 8 lines. They are\r\n"
+    ";   listed apart from the games (Black: Hard drives), and X there picks\r\n"
+    ";   which ones the hard drive Amiga loads as DH0: to DH3:.\r\n"
     "; rom_dir   = the folder with your Kickstart ROM files (.rom).\r\n"
     "; refresh   = auto, 50 or 60. auto uses 50 Hz on PAL consoles.\r\n"
     "; picture   = fit: the whole Amiga picture, shrunk a little if it is tall.\r\n"
@@ -54,6 +57,7 @@ static const char default_settings[] =
     "\r\n"
     "games_dir=D:\\games\r\n"
     "games_dir=D:\\amigadisks\r\n"
+    "hdf_dir=D:\\hdf\r\n"
     "rom_dir=D:\\roms\r\n"
     "refresh=auto\r\n"
     "picture=fit\r\n"
@@ -98,7 +102,10 @@ void settings_load(const char *path)
         *eq = 0;
         char *key = line, *val = eq + 1;
         trim(key); trim(val);
-        if (!str_icmp(key, "games_dir") && settings.ngame_dirs < MAX_GAME_DIRS) {
+        if (!str_icmp(key, "hdf_dir") && settings.nhdf_dirs < MAX_GAME_DIRS) {
+            str_copy(settings.hdf_dirs[settings.nhdf_dirs], MAX_PATH, val);
+            strip_slash(settings.hdf_dirs[settings.nhdf_dirs++]);
+        } else if (!str_icmp(key, "games_dir") && settings.ngame_dirs < MAX_GAME_DIRS) {
             str_copy(settings.game_dirs[settings.ngame_dirs], MAX_PATH, val);
             strip_slash(settings.game_dirs[settings.ngame_dirs++]);
         } else if (!str_icmp(key, "refresh")) {
@@ -146,7 +153,13 @@ void settings_load(const char *path)
         settings.ngame_dirs = 2;
     }
     if (!settings.rom_dir[0]) str_copy(settings.rom_dir, MAX_PATH, "D:\\roms");
+    if (!settings.nhdf_dirs) {               /* settings from before 0.9: add the line */
+        str_copy(settings.hdf_dirs[0], MAX_PATH, "D:\\hdf");
+        settings.nhdf_dirs = 1;
+        settings_save_value("hdf_dir", settings.hdf_dirs[0]);
+    }
     for (int i = 0; i < settings.ngame_dirs; i++) log_printf("settings: games_dir=%s", settings.game_dirs[i]);
+    for (int i = 0; i < settings.nhdf_dirs; i++) log_printf("settings: hdf_dir=%s", settings.hdf_dirs[i]);
     if (settings.picture_lines < 160 || settings.picture_lines > 240) settings.picture_lines = 228;
     if (settings.mouse_deadzone < 1000 || settings.mouse_deadzone > 24000) settings.mouse_deadzone = 8000;
     if (settings.mouse_speed < 10 || settings.mouse_speed > 400) settings.mouse_speed = 100;
@@ -277,7 +290,7 @@ static int    nfound;
 static char   disk_pool[MAX_GAMES][MAX_PATH];
 static int    ndisk_pool;
 
-static void scan_dir(const char *dir, int depth)
+static void scan_dir(const char *dir, int depth, bool hdf_only)
 {
     char pattern[MAX_PATH];
     snprintf(pattern, sizeof pattern, "%s\\*", dir);
@@ -293,11 +306,12 @@ static void scan_dir(const char *dir, int depth)
         snprintf(full, sizeof full, "%s\\%s", dir, fd.cFileName);
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             /* the sandbox is the Amiga's own drive, not a games folder */
-            if (depth < 3 && str_icmp(fd.cFileName, "sandbox")) scan_dir(full, depth + 1);
+            if (depth < 3 && str_icmp(fd.cFileName, "sandbox")) scan_dir(full, depth + 1, hdf_only);
             continue;
         }
         int t = type_from_name(fd.cFileName);
         if (t < 0 || nfound >= MAX_GAMES) continue;
+        if (hdf_only && t != GAME_HARDDISK) continue;   /* hdf_dir: hard disks only */
         /* WHDLoad's boot disk (_whdload.hdf, whdload.hdf) isn't a game */
         if (t == GAME_HARDDISK && (fd.cFileName[0] == '_' || !str_icmp(fd.cFileName, "whdload.hdf"))) continue;
         game_t *g = &found[nfound++];
@@ -442,8 +456,21 @@ int library_scan_games(void)
     nfound = 0;
     for (int i = 0; i < settings.ngame_dirs; i++) {
         int before = nfound;
-        scan_dir(settings.game_dirs[i], 0);
+        scan_dir(settings.game_dirs[i], 0, false);
         log_printf("scan: %s -> %d files", settings.game_dirs[i], nfound - before);
+    }
+    /* hard disk images: their own folders (made if missing, so it's there
+     * to copy into), unless one is also a games folder */
+    for (int i = 0; i < settings.nhdf_dirs; i++) {
+        bool also_games = false;
+        for (int k = 0; k < settings.ngame_dirs; k++) also_games |= !str_icmp(settings.hdf_dirs[i], settings.game_dirs[k]);
+        if (also_games) continue;
+#ifdef NXDK
+        CreateDirectoryA(settings.hdf_dirs[i], NULL);
+#endif
+        int before = nfound;
+        scan_dir(settings.hdf_dirs[i], 0, true);
+        log_printf("scan: %s -> %d hard disks", settings.hdf_dirs[i], nfound - before);
     }
     qsort(found, nfound, sizeof found[0], cmp_game);
     group_disks();

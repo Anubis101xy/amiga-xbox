@@ -101,7 +101,7 @@ bool launch_plan(const game_t *g, const game_cfg_t *gc, emu_config *c, char *run
         c->hires = 1;
         str_copy(c->hard[c->nhard++], EMU_PATH, g->path);
         /* the WHDLoad games, for Workbench (unpacked before it starts) */
-        for (int i = 0; i < ngames; i++)
+        for (int i = 0; i < ngames && gc->whdgames != 0; i++)
             if (games[i].type == GAME_WHDLOAD) { str_copy(c->whd_games_dir, EMU_PATH, whd_games_dir()); break; }
     } else if (g->type == GAME_WHDLOAD) {      /* A1200 with fast RAM to preload into */
         c->fast_mb = 8;

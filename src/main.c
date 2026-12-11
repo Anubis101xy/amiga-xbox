@@ -21,7 +21,7 @@
 #include "whd.h"
 
 #define APP_NAME    "Amiga Xbox"
-#define APP_VERSION "0.8 test"
+#define APP_VERSION "0.9 test"
 
 #define SETTINGS_PATH "D:\\amiga-xbox.ini"
 #define LOG_PATH      "D:\\amiga-xbox.log"
@@ -139,9 +139,11 @@ static void flip(void)
 
 static int sel, top;                    /* in view[] */
 
-/* What the list shows: every game, the favourites, or the recently played
- * (Black switches). view[] holds indexes into games[]. */
-enum { VIEW_ALL, VIEW_FAV, VIEW_RECENT, VIEW_COUNT };
+/* What the list shows: the games, the favourites, the recently played, or
+ * the hard disk images (Black switches). Hard disks are only in the last:
+ * they're drives for the hard drive Amiga, not games. view[] holds
+ * indexes into games[]. */
+enum { VIEW_ALL, VIEW_FAV, VIEW_RECENT, VIEW_HD, VIEW_COUNT };
 static int view_mode;
 static int view[MAX_GAMES], nview;
 
@@ -150,8 +152,25 @@ static void build_view(void)
     if (view_mode == VIEW_FAV) nview = lists_favourites(view, MAX_GAMES);
     else if (view_mode == VIEW_RECENT) nview = lists_recent(view, MAX_GAMES);
     else for (nview = 0; nview < ngames; nview++) view[nview] = nview;
+    int k = 0;
+    for (int i = 0; i < nview; i++)
+        if ((games[view[i]].type == GAME_HARDDISK) == (view_mode == VIEW_HD)) view[k++] = view[i];
+    nview = k;
     if (sel >= nview) sel = nview ? nview - 1 : 0;
     if (top > sel) top = sel;
+}
+
+/* The hard drive Amiga: one set of drives and machine options for every
+ * hard disk image, kept like a game's options (configs\Hard drive Amiga_*.cfg).
+ * hd[0] is the drive it last booted from. */
+static game_t hd_amiga = {.path = "hard drive amiga", .name = "Hard drive Amiga", .type = GAME_HARDDISK, .ndisks = 1};
+static game_cfg_t hd_setup;
+
+static int hdf_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < ngames; i++) n += games[i].type == GAME_HARDDISK;
+    return n;
 }
 
 /* the selected game's index in games[], or -1 */
@@ -164,6 +183,7 @@ static int sel_cfg_for = -1;
 static const game_cfg_t *selected_cfg(void)
 {
     if (cur_game() < 0) return NULL;
+    if (games[cur_game()].type == GAME_HARDDISK) return &hd_setup;
     if (sel_cfg_for != cur_game()) {
         gamecfg_load(&games[cur_game()], &sel_cfg);
         sel_cfg_for = cur_game();
@@ -246,12 +266,23 @@ static int wrap_text(int x, int y, int cols, int max_lines, const char *s, uint3
 static void draw_list(void)
 {
     char title[48];
-    static const char *const names[VIEW_COUNT] = {"Games", "Favourites", "Recently played"};
+    static const char *const names[VIEW_COUNT] = {"Games", "Favourites", "Recently played", "Hard drives"};
     snprintf(title, sizeof title, "%s (%d)", names[view_mode], nview);
     gfx_window(LIST_X0, LIST_Y0, LIST_X1, LIST_Y1, title, true, true);
     int ix0 = LIST_X0 + 8, iy0 = LIST_Y0 + 24, iw = LIST_X1 - LIST_X0 - 16;
 
-    if (ngames && !nview) {
+    if (!nview && view_mode == VIEW_HD) {
+        int y = iy0 + 8;
+        gfx_text(ix0, y, "No hard disk images (.hdf).", COL_WHITE, iw); y += 36;
+        gfx_text(ix0, y, "Put them in:", COL_WHITE, iw); y += 20;
+        for (int i = 0; i < settings.nhdf_dirs; i++, y += 18)
+            gfx_text(ix0 + 16, y, settings.hdf_dirs[i], COL_ORANGE, iw - 16);
+        y += 18;
+        gfx_text(ix0, y, "then press Y and look again.", COL_WHITE, iw); y += 36;
+        gfx_text(ix0, y, "Black: back to the games.", COL_WHITE, iw);
+        return;
+    }
+    if (ngames > hdf_count() && !nview) {
         int y = iy0 + 8;
         if (view_mode == VIEW_FAV) {
             gfx_text(ix0, y, "No favourites yet.", COL_WHITE, iw); y += 36;
@@ -263,10 +294,10 @@ static void draw_list(void)
         gfx_text(ix0, y, "Black: back to all the games.", COL_WHITE, iw);
         return;
     }
-    if (!ngames) {
+    if (!nview) {
         int y = iy0 + 8;
         gfx_text(ix0, y, "No games found.", COL_WHITE, iw); y += 36;
-        gfx_text(ix0, y, "Put .adf .hdf .lha files in:", COL_WHITE, iw); y += 20;
+        gfx_text(ix0, y, "Put .adf .lha .zip files in:", COL_WHITE, iw); y += 20;
         for (int i = 0; i < settings.ngame_dirs; i++, y += 18)
             gfx_text(ix0 + 16, y, settings.game_dirs[i], COL_ORANGE, iw - 16);
         y += 18;
@@ -274,7 +305,8 @@ static void draw_list(void)
         gfx_text(ix0, y, "then press Y to look again.", COL_WHITE, iw); y += 36;
         char d[48];
         snprintf(d, sizeof d, "Drives found: %s", drives_found);
-        gfx_text(ix0, y, d, COL_WHITE, iw);
+        gfx_text(ix0, y, d, COL_WHITE, iw); y += 36;
+        if (hdf_count()) gfx_text(ix0, y, "Black: hard drives.", COL_WHITE, iw);
         return;
     }
     for (int r = 0; r < LIST_ROWS && top + r < nview; r++) {
@@ -335,8 +367,32 @@ static void draw_side(void)
         wrap_text(x, y, cols, (y1 - 8 - y) / 18, folder, COL_WHITE);
     }
 
-    /* the game's picture - or the Kickstarts while one is missing */
     y0 = 244; y1 = LIST_Y1;
+    if (view_mode == VIEW_HD && cur_game() >= 0) {
+        /* what A starts: the selected image as DH0:, the rest as set up with X */
+        gfx_window(SIDE_X0, y0, SIDE_X1, y1, "Hard drive Amiga", false, false);
+        y = y0 + 26;
+        for (int d = 0; d < 4; d++, y += 18) {
+            const char *p = d == 0 ? games[cur_game()].path : hd_setup.hd[d];
+            if (d && !str_icmp(p, games[cur_game()].path)) p = "";      /* already DH0: */
+            const char *slash = strrchr(p, '\\');
+            char line[64];
+            snprintf(line, sizeof line, "DH%d: %s", d, p[0] ? (slash ? slash + 1 : p) : "-");
+            gfx_text(x, y, line, d == 0 ? COL_ORANGE : COL_WHITE, cols * 8);
+        }
+        int nwhd = 0;
+        for (int i = 0; i < ngames; i++) nwhd += games[i].type == GAME_WHDLOAD;
+        char line[64];
+        if (!nwhd) snprintf(line, sizeof line, "WHDGames: no .lha games");
+        else snprintf(line, sizeof line, "WHDGames: %s (%d)", hd_setup.whdgames == 0 ? "off" : "on", nwhd);
+        gfx_text(x, y + 6, line, COL_WHITE, cols * 8);
+        y += 40;
+        gfx_text(x, y, "A: start from it", COL_WHITE, cols * 8);
+        gfx_text(x, y + 18, "X: drives, options", COL_WHITE, cols * 8);
+        return;
+    }
+
+    /* the game's picture - or the Kickstarts while one is missing */
     struct { int ver; const char *model; const char *label; } need[] = {
         {34, NULL, "1.3  (A500 games)"},
         {40, "A1200", "3.x  A1200 (AGA)"},
@@ -383,7 +439,8 @@ static void draw_footer(void)
 {
     char ports[16], line[80];
     int n = pad_ports(ports, sizeof ports);
-    gfx_text(LIST_X0, 438, "A Start  X Options  Y Settings  White Fav  Black List", COL_WHITE, 0);
+    gfx_text(LIST_X0, 438, view_mode == VIEW_HD ? "A Start  X Drives  Y Settings  Black List"
+                                                : "A Start  X Options  Y Settings  White Fav  Black List", COL_WHITE, 0);
     if (n) snprintf(line, sizeof line, "Pad: port %s", ports);
     else   snprintf(line, sizeof line, "No pad found");
     gfx_text(SIDE_X1 - gfx_text_width(line), 438, line, n ? COL_WHITE : COL_ORANGE, 0);
@@ -516,6 +573,7 @@ enum {
     S_SOUND, S_FILTER, S_SANDBOX, S_RESCAN,
     G_MODEL = 40, G_KICK, G_CPU, G_CHIP, G_SLOW, G_FAST, G_SCREEN, G_NTSC, G_DRIVES, G_JOY,
     G_DH0, G_DH1, G_DH2, G_DH3, G_SANDBOX, G_WHDINSTALL, G_AUTO, G_START,
+    H_BOOT, H_WHDGAMES,
 };
 
 static const char *opt_name(const opt_t *o, int i, char *buf, size_t n)
@@ -599,6 +657,17 @@ static const char *opt_name(const opt_t *o, int i, char *buf, size_t n)
         snprintf(buf, n, "%d", i);
         return buf;
     case G_JOY: return joy[i];
+    case H_BOOT: {                     /* every image, no "none": it boots from it */
+        const char *path = nhdf ? games[hdf_list[i]].path : "", *slash = strrchr(path, '\\');
+        return slash ? slash + 1 : path;
+    }
+    case H_WHDGAMES: {
+        int nwhd = 0;
+        for (int k = 0; k < ngames; k++) nwhd += games[k].type == GAME_WHDLOAD;
+        if (i) return "Off";
+        snprintf(buf, n, nwhd ? "On (%d .lha games)" : "On (no .lha games yet)", nwhd);
+        return buf;
+    }
     case G_DH0: case G_DH1: case G_DH2: case G_DH3:
         if (o->kind == OPT_TEXT) return g && g->type == GAME_WHDLOAD ? "WHDLoad boot disk" : "This game";
         if (!i) return "None";
@@ -739,6 +808,58 @@ static void settings_screen(void)
     }
 }
 
+/* The machine options both option screens share: config -> rows */
+static void cfg_to_opts(const game_cfg_t *gc, opt_t *o, int n)
+{
+    for (int i = 0; i < n; i++) {
+        switch (o[i].id) {
+        case G_MODEL:  o[i].value = gc->model + 1; break;
+        case G_KICK:   o[i].value = kick_index(gc->kick); break;
+        case G_CPU:    o[i].value = gc->cpu_speed + 1; break;
+        case G_CHIP:   o[i].value = gc->chip_kb == 512 ? 1 : gc->chip_kb == 1024 ? 2 : gc->chip_kb == 2048 ? 3 : 0; break;
+        case G_SLOW:   o[i].value = gc->slow_kb == 0 ? 1 : gc->slow_kb == 512 ? 2 : 0; break;
+        case G_FAST:   o[i].value = gc->fast_mb == GC_AUTO ? 0 : gc->fast_mb == 0 ? 1 : gc->fast_mb == 1 ? 2 :
+                                    gc->fast_mb == 2 ? 3 : gc->fast_mb == 4 ? 4 : 5; break;
+        case G_SCREEN: o[i].value = gc->hires + 1; break;
+        case G_NTSC:   o[i].value = gc->ntsc + 1; break;
+        case G_DRIVES: o[i].value = gc->drives == GC_AUTO ? 0 : gc->drives; break;
+        case G_JOY:    o[i].value = gc->joy_port ? 1 : 0; break;
+        case G_SANDBOX: o[i].value = gc->sandbox + 1; break;
+        case H_WHDGAMES: o[i].value = gc->whdgames == 0 ? 1 : 0; break;
+        case G_DH0: case G_DH1: case G_DH2: case G_DH3: o[i].value = hdf_index(gc->hd[o[i].id - G_DH0]); break;
+        }
+    }
+}
+
+/* ... and rows -> config (drives in G_DH0-3 rows; hd[] left alone otherwise) */
+static void opts_to_cfg(const opt_t *o, int n, game_cfg_t *gc)
+{
+    static const int fast_mb[] = {GC_AUTO, 0, 1, 2, 4, 8};
+    static const int chip_kb[] = {GC_AUTO, 512, 1024, 2048};
+    static const int slow_kb[] = {GC_AUTO, 0, 512};
+    for (int i = 0; i < n; i++) {
+        int v = o[i].value;
+        switch (o[i].id) {
+        case G_MODEL:  gc->model = v - 1; break;
+        case G_KICK:   str_copy(gc->kick, sizeof gc->kick, v ? roms[kick_list[v - 1]].file : ""); break;
+        case G_CPU:    gc->cpu_speed = v - 1; break;
+        case G_CHIP:   gc->chip_kb = chip_kb[v]; break;
+        case G_SLOW:   gc->slow_kb = slow_kb[v]; break;
+        case G_FAST:   gc->fast_mb = fast_mb[v]; break;
+        case G_SCREEN: gc->hires = v - 1; break;
+        case G_NTSC:   gc->ntsc = v - 1; break;
+        case G_DRIVES: gc->drives = v ? v : GC_AUTO; break;
+        case G_JOY:    gc->joy_port = v; break;
+        case G_SANDBOX: gc->sandbox = v - 1; break;
+        case H_WHDGAMES: gc->whdgames = v ? 0 : GC_AUTO; break;
+        case G_DH0: case G_DH1: case G_DH2: case G_DH3:
+            gc->hd[o[i].id - G_DH0][0] = 0;
+            if (o[i].kind == OPT_CHOICE && v) str_copy(gc->hd[o[i].id - G_DH0], MAX_PATH, games[hdf_list[v - 1]].path);
+            break;
+        }
+    }
+}
+
 static void game_options_changed(opt_t *o)
 {
     if (o->id == G_MODEL) opt_model = o->value - 1;
@@ -789,30 +910,13 @@ static bool game_options_screen(const game_t *g)
     if (g->type != GAME_HARDDISK || !whd_boot_disk(boot, sizeof boot))
         for (int i = 0; i < n; i++)
             if (o[i].id == G_WHDINSTALL) { memmove(&o[i], &o[i + 1], (n - i - 1) * sizeof o[0]); n--; break; }
-    for (int i = 0; i < n; i++) {
-        switch (o[i].id) {
-        case G_MODEL:  o[i].value = gc.model + 1; break;
-        case G_KICK:   o[i].value = kick_index(gc.kick); break;
-        case G_CPU:    o[i].value = gc.cpu_speed + 1; break;
-        case G_CHIP:   o[i].value = gc.chip_kb == 512 ? 1 : gc.chip_kb == 1024 ? 2 : gc.chip_kb == 2048 ? 3 : 0; break;
-        case G_SLOW:   o[i].value = gc.slow_kb == 0 ? 1 : gc.slow_kb == 512 ? 2 : 0; break;
-        case G_FAST:   o[i].value = gc.fast_mb == GC_AUTO ? 0 : gc.fast_mb == 0 ? 1 : gc.fast_mb == 1 ? 2 :
-                                    gc.fast_mb == 2 ? 3 : gc.fast_mb == 4 ? 4 : 5; break;
-        case G_SCREEN: o[i].value = gc.hires + 1; break;
-        case G_NTSC:   o[i].value = gc.ntsc + 1; break;
-        case G_DRIVES: o[i].value = gc.drives == GC_AUTO ? 0 : gc.drives; break;
-        case G_JOY:    o[i].value = gc.joy_port ? 1 : 0; break;
-        case G_SANDBOX: o[i].value = gc.sandbox + 1; break;
-        case G_DH0: case G_DH1: case G_DH2: case G_DH3:
-            o[i].value = hdf_index(gc.hd[o[i].id - G_DH0]);
-            if (o[i].id == G_DH0 && hd) {
-                o[i].kind = OPT_TEXT;
-                o[i].help = g->type == GAME_WHDLOAD ? "WHDLoad games start from _whdload.hdf; the game is Game:."
-                                                    : "A hard disk game is always DH0:.";
-            }
-            break;
+    cfg_to_opts(&gc, o, n);
+    for (int i = 0; i < n; i++)
+        if (o[i].id == G_DH0 && hd) {
+            o[i].kind = OPT_TEXT;
+            o[i].help = g->type == GAME_WHDLOAD ? "WHDLoad games start from _whdload.hdf; the game is Game:."
+                                                : "A hard disk game is always DH0:.";
         }
-    }
     char title[112];
     snprintf(title, sizeof title, "Options: %s", g->name);
     int osel = 0, r;
@@ -822,29 +926,8 @@ static bool game_options_screen(const game_t *g)
         for (int i = 0; i < n; i++) if (o[i].kind == OPT_CHOICE) o[i].value = 0;
         opt_model = -1;
     }
-    static const int fast_mb[] = {GC_AUTO, 0, 1, 2, 4, 8};
-    static const int chip_kb[] = {GC_AUTO, 512, 1024, 2048};
-    static const int slow_kb[] = {GC_AUTO, 0, 512};
     gamecfg_defaults(&gc);
-    for (int i = 0; i < n; i++) {
-        int v = o[i].value;
-        switch (o[i].id) {
-        case G_MODEL:  gc.model = v - 1; break;
-        case G_KICK:   str_copy(gc.kick, sizeof gc.kick, v ? roms[kick_list[v - 1]].file : ""); break;
-        case G_CPU:    gc.cpu_speed = v - 1; break;
-        case G_CHIP:   gc.chip_kb = chip_kb[v]; break;
-        case G_SLOW:   gc.slow_kb = slow_kb[v]; break;
-        case G_FAST:   gc.fast_mb = fast_mb[v]; break;
-        case G_SCREEN: gc.hires = v - 1; break;
-        case G_NTSC:   gc.ntsc = v - 1; break;
-        case G_DRIVES: gc.drives = v ? v : GC_AUTO; break;
-        case G_JOY:    gc.joy_port = v; break;
-        case G_SANDBOX: gc.sandbox = v - 1; break;
-        case G_DH0: case G_DH1: case G_DH2: case G_DH3:
-            if (o[i].kind == OPT_CHOICE && v) str_copy(gc.hd[o[i].id - G_DH0], MAX_PATH, games[hdf_list[v - 1]].path);
-            break;
-        }
-    }
+    opts_to_cfg(o, n, &gc);
     /* the same image can't be opened twice: keep it in the first slot only */
     for (int i = 0; i < 4; i++) {
         if (!gc.hd[i][0]) continue;
@@ -858,6 +941,78 @@ static bool game_options_screen(const game_t *g)
     opt_model = -1;
     options_install = r == G_WHDINSTALL;
     return r == G_START;
+}
+
+/* The hard drive Amiga's drives and options (X in the Hard drives list),
+ * starting from the image selected there as DH0:. Returns G_START,
+ * G_WHDINSTALL or -1 (closed); *boot_out gets the DH0: image. */
+static int hd_setup_screen(int boot, int *boot_out)
+{
+    *boot_out = boot;
+    build_lists();
+    if (!nhdf) return -1;
+    /* the first time, take on the options this image had on its own (0.8) */
+    if (gamecfg_is_auto(&hd_setup)) {
+        gamecfg_load(&games[boot], &hd_setup);
+        hd_setup.hd[0][0] = 0;
+    }
+    opt_game = &hd_amiga;
+    opt_model = hd_setup.model;
+    opt_t o[] = {
+        CHOICE(H_BOOT, "DH0: (starts from)", nhdf, "The hard disk the Amiga boots from, e.g. Workbench."),
+        CHOICE(G_DH1, "DH1:", nhdf + 1, "More drives: a games .hdf, another Workbench..."),
+        CHOICE(G_DH2, "DH2:", nhdf + 1, NULL),
+        CHOICE(G_DH3, "DH3:", nhdf + 1, NULL),
+        CHOICE(H_WHDGAMES, "WHDGames: drive", 2, "Your .lha games, unpacked, as a drive on Workbench."),
+        CHOICE(G_SANDBOX, "Sandbox folder", 3, "The Xbox folder shown in the Amiga as Sandbox: (see Settings)."),
+        CHOICE(G_MODEL, "Amiga", 3, "A500: 68000, ECS. A1200: 68020, AGA."),
+        CHOICE(G_KICK, "Kickstart", nkick + 1, "Which Kickstart ROM it starts with."),
+        CHOICE(G_CPU, "CPU speed", 4, "Faster helps Workbench and 3D games; some old games break."),
+        CHOICE(G_CHIP, "Chip RAM", 4, "Graphics and sound memory."),
+        CHOICE(G_SLOW, "Slow RAM", 3, "The A500's 512K trapdoor expansion (only beside 512K chip)."),
+        CHOICE(G_FAST, "Fast RAM", 6, "Extra memory for Workbench and WHDLoad."),
+        CHOICE(G_SCREEN, "Screen", 3, "High res shows Workbench's 640-pixel screens in full."),
+        CHOICE(G_NTSC, "Amiga video", 3, "NTSC runs the Amiga at 60 Hz, for American games."),
+        CHOICE(G_JOY, "Pad plugged into", 2, "A few games read the joystick in port 1."),
+        ACTION(G_WHDINSTALL, "Install WHDLoad on DH0:", "Copies WHDLoad from _whdload.hdf, so WHDGames: works there."),
+        ACTION(G_AUTO, "Machine options back to automatic", "The drives stay as they are."),
+        ACTION(G_START, "Start the hard drive Amiga", NULL),
+    };
+    int n = sizeof o / sizeof o[0];
+    char whd_boot[MAX_PATH];
+    if (!whd_boot_disk(whd_boot, sizeof whd_boot))
+        for (int i = 0; i < n; i++)
+            if (o[i].id == G_WHDINSTALL) { memmove(&o[i], &o[i + 1], (n - i - 1) * sizeof o[0]); n--; break; }
+    cfg_to_opts(&hd_setup, o, n);
+    for (int i = 0; i < n; i++)
+        if (o[i].id == H_BOOT)
+            for (int k = 0; k < nhdf; k++)
+                if (hdf_list[k] == boot) o[i].value = k;
+    int osel = 0, r;
+    for (;;) {
+        r = run_options("Hard drive Amiga", o, n, &osel, game_options_changed);
+        if (r != G_AUTO) break;
+        for (int i = 0; i < n; i++)
+            if (o[i].kind == OPT_CHOICE && o[i].id >= G_MODEL && o[i].id <= G_SANDBOX && o[i].id != G_DH1 &&
+                o[i].id != G_DH2 && o[i].id != G_DH3)
+                o[i].value = 0;
+        opt_model = -1;
+    }
+    game_cfg_t gc;
+    gamecfg_defaults(&gc);
+    opts_to_cfg(o, n, &gc);
+    for (int i = 0; i < n; i++)
+        if (o[i].id == H_BOOT) *boot_out = hdf_list[o[i].value];
+    str_copy(gc.hd[0], MAX_PATH, games[*boot_out].path);
+    /* an image can only be opened once: keep it in its first slot */
+    for (int i = 1; i < 4; i++)
+        for (int j = 0; j < i && gc.hd[i][0]; j++)
+            if (!str_icmp(gc.hd[i], gc.hd[j])) gc.hd[i][0] = 0;
+    hd_setup = gc;
+    gamecfg_save(&hd_amiga, &hd_setup);
+    opt_game = NULL;
+    opt_model = -1;
+    return r;
 }
 
 /* ------------------------------------------------------------ main */
@@ -943,11 +1098,65 @@ static void jump_to_letter(int dir, uint32_t now)
     jump_until = now + 700;
 }
 
+/* Copies WHDLoad onto a Workbench image (boots _whdload.hdf with it as DH1:) */
+static void install_whdload(int gi)
+{
+    emu_config c;
+    char problem[64];
+    if (launch_whdload_install(&games[gi], &c, problem, sizeof problem)) {
+        log_printf("whdload: installing on %s", games[gi].path);
+        emu_run(&c);
+        log_close();
+        XLaunchXBE("D:\\default.xbe");
+    } else {
+        request("WHDLoad can't be installed:", problem, NULL);
+    }
+}
+
+static void start_game(int gi)
+{
+    emu_config c;
+    char runs[48], problem[48];
+    const game_t *g = &games[gi];
+    const game_cfg_t *gc = selected_cfg();
+    if (g->type == GAME_HARDDISK) {
+        /* the hard drive Amiga, from this image: remembered as its DH0: */
+        if (str_icmp(hd_setup.hd[0], g->path)) {
+            str_copy(hd_setup.hd[0], MAX_PATH, g->path);
+            gamecfg_save(&hd_amiga, &hd_setup);
+        }
+        gc = &hd_setup;
+    }
+    bool ready = launch_plan(g, gc, &c, runs, sizeof runs, problem, sizeof problem);
+    if (ready && g->type == GAME_WHDLOAD) ready = unpack_whdload(g, problem, sizeof problem);
+    if (ready && g->type == GAME_HARDDISK && c.whd_games_dir[0]) unpack_all_whdload();
+    if (ready) {
+        log_printf("start: %s (%s)", g->path, runs);
+        for (int i = 0; i < c.nhard; i++) log_printf("start: DH%d: %s", i, c.hard[i]);
+        lists_played(gi);
+        emu_run(&c);                   /* only comes back if the core stops */
+        log_printf("emulator stopped");
+        log_close();
+        XLaunchXBE("D:\\default.xbe");
+    } else {
+        log_printf("start: %s - %s", g->path, problem);
+        request("This can't start yet:", problem, NULL);
+    }
+}
+
+/* puts the list on this game (switching to its list if needed) */
+static void select_game(int gi)
+{
+    for (int i = 0; i < nview; i++)
+        if (view[i] == gi) { move_sel(i - sel); return; }
+}
+
 static void rescan(void)
 {
     library_scan_games();
     library_scan_roms();
     lists_load();
+    gamecfg_load(&hd_amiga, &hd_setup);
     sel = top = 0;
     build_view();
     sel_cfg_for = pic_for = -1;
@@ -1029,7 +1238,7 @@ int main(void)
                 if (view_mode == VIEW_RECENT) move_sel(LIST_ROWS); else jump_to_letter(1, now);
                 dirty = true;
             }
-            if (white && !was_white && cur_game() >= 0) {
+            if (white && !was_white && cur_game() >= 0 && view_mode != VIEW_HD) {
                 bool on = lists_toggle_fav(cur_game());
                 log_printf("favourite: %s %s", games[cur_game()].name, on ? "added" : "removed");
                 if (view_mode == VIEW_FAV) build_view();
@@ -1045,45 +1254,26 @@ int main(void)
                 dirty = true;
             }
             if (cur_game() != before) pic_due = now + 250;
-            bool start = a && !was_a && cur_game() >= 0;
-            if (x && !was_x && cur_game() >= 0) {
-                start = game_options_screen(&games[cur_game()]);
-                if (options_install) {
-                    emu_config c;
-                    char problem[64];
-                    if (launch_whdload_install(&games[cur_game()], &c, problem, sizeof problem)) {
-                        log_printf("whdload: installing on %s", games[cur_game()].path);
-                        emu_run(&c);
-                        log_close();
-                        XLaunchXBE("D:\\default.xbe");
-                    } else {
-                        request("WHDLoad can't be installed:", problem, NULL);
-                    }
-                }
+            int start = a && !was_a ? cur_game() : -1;
+            if (x && !was_x && cur_game() >= 0 && games[cur_game()].type == GAME_HARDDISK) {
+                int boot;
+                int r = hd_setup_screen(cur_game(), &boot);
+                select_game(boot);
+                pic_due = now;
+                if (r == G_START) start = boot;
+                if (r == G_WHDINSTALL) install_whdload(boot);
+                dirty = true;
+            } else if (x && !was_x && cur_game() >= 0) {
+                if (game_options_screen(&games[cur_game()])) start = cur_game();
+                if (options_install) install_whdload(cur_game());
                 dirty = true;
             }
             if (y && !was_y) {
                 settings_screen();
                 dirty = true;
             }
-            if (start) {
-                emu_config c;
-                char runs[48], problem[48];
-                const game_t *g = &games[cur_game()];
-                bool ready = launch_plan(g, selected_cfg(), &c, runs, sizeof runs, problem, sizeof problem);
-                if (ready && g->type == GAME_WHDLOAD) ready = unpack_whdload(g, problem, sizeof problem);
-                if (ready && g->type == GAME_HARDDISK && c.whd_games_dir[0]) unpack_all_whdload();
-                if (ready) {
-                    log_printf("start: %s (%s)", g->path, runs);
-                    lists_played(cur_game());
-                    emu_run(&c);                   /* only comes back if the core stops */
-                    log_printf("emulator stopped");
-                    log_close();
-                    XLaunchXBE("D:\\default.xbe");
-                } else {
-                    log_printf("start: %s - %s", g->path, problem);
-                    request("This can't start yet:", problem, NULL);
-                }
+            if (start >= 0) {
+                start_game(start);
                 dirty = true;
             }
         }
